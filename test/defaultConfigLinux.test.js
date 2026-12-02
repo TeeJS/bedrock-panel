@@ -97,7 +97,13 @@ test('the generic starter tiles are backed by candidate lists, not taken literal
   }
 });
 
-test('the app tiles name programs this machine really has (checked when running on Linux)', { skip: process.platform !== 'linux' ? 'Linux only' : false }, () => {
+// A machine with no desktop session (a CI runner, a server) has none of these programs, and that says
+// nothing about the tiles, so the check only runs where a desktop is present.
+const NO_DESKTOP = process.platform !== 'linux' ? 'Linux only'
+  : !(process.env.DISPLAY || process.env.WAYLAND_DISPLAY) ? 'needs a Linux desktop session (no DISPLAY or WAYLAND_DISPLAY)'
+  : false;
+
+test('the app tiles name programs this machine really has (checked when running on a Linux desktop)', { skip: NO_DESKTOP }, () => {
   const { execFileSync } = require('child_process');
   const has = bin => { try { execFileSync('/usr/bin/which', [bin], { stdio: 'ignore' }); return true; } catch (e) { return false; } };
   const missing = [];

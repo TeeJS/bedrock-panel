@@ -16,16 +16,22 @@ const COMPLETED_FILE = /\.(md|json|wav|vtt|txt)$/i;
 const PART = '.bpmove-part';
 
 function fold(p, platform) { return platform === 'win32' ? p.toLowerCase() : p; }
-function inside(parent, child) {
-  const rel = path.relative(parent, child);
-  return !!rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+// The path rules of the platform being asked about. On a real machine this is the same module as
+// `path`; it differs only when a caller names another platform (the tests compare Windows paths
+// while running on Linux).
+function pathOf(platform) { return !platform ? path : platform === 'win32' ? path.win32 : path.posix; }
+function inside(parent, child, platform) {
+  const P = pathOf(platform);
+  const rel = P.relative(parent, child);
+  return !!rel && rel !== '..' && !rel.startsWith('..' + P.sep) && !P.isAbsolute(rel);
 }
 // '' when from → to is a usable pair, else the reason in plain words.
 function pairError(from, to, platform) {
-  const a = fold(path.resolve(from), platform), b = fold(path.resolve(to), platform);
+  const P = pathOf(platform);
+  const a = fold(P.resolve(from), platform), b = fold(P.resolve(to), platform);
   if (a === b) return 'same';
-  if (inside(a, b)) return 'The new folder is inside the old one, so the files cannot be moved into it.';
-  if (inside(b, a)) return 'The old folder is inside the new one, so the files cannot be moved out of it.';
+  if (inside(a, b, platform)) return 'The new folder is inside the old one, so the files cannot be moved into it.';
+  if (inside(b, a, platform)) return 'The old folder is inside the new one, so the files cannot be moved out of it.';
   return '';
 }
 
@@ -200,7 +206,8 @@ function changedPairs(before, after, defaults, platform = process.platform) {
   const out = [];
   for (const kind of ['unprocessed', 'transcribed', 'processed']) {
     const from = res(before, kind), to = res(after, kind);
-    if (fold(path.resolve(from), platform) !== fold(path.resolve(to), platform)) out.push({ kind, from, to });
+    const P = pathOf(platform);
+    if (fold(P.resolve(from), platform) !== fold(P.resolve(to), platform)) out.push({ kind, from, to });
   }
   return out;
 }
@@ -210,8 +217,9 @@ function crossError(pairs, oldFolders, platform = process.platform) {
   for (const p of pairs) {
     for (const kind of Object.keys(oldFolders)) {
       if (kind === p.kind) continue;
-      const a = fold(path.resolve(p.to), platform), b = fold(path.resolve(oldFolders[kind]), platform);
-      if (a === b || inside(a, b) || inside(b, a)) return 'The new ' + LABELS[p.kind] + ' folder overlaps the old ' + LABELS[kind] + ' folder, so moving would mix the two. Nothing was moved.';
+      const P = pathOf(platform);
+      const a = fold(P.resolve(p.to), platform), b = fold(P.resolve(oldFolders[kind]), platform);
+      if (a === b || inside(a, b, platform) || inside(b, a, platform)) return 'The new ' + LABELS[p.kind] + ' folder overlaps the old ' + LABELS[kind] + ' folder, so moving would mix the two. Nothing was moved.';
     }
   }
   return '';
