@@ -16,7 +16,8 @@ name: Release
 #   macOS:   environment secrets MAC_CERT_P12_BASE64, MAC_CERT_PASSWORD, APPLE_ID,
 #            APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID (docs/building.md, "Releasing from GitHub").
 #
-# The asset set is the one v1.0.0 shipped: 4 Windows + 5 macOS (Apple silicon) + 3 Linux files.
+# The asset set is the one v1.0.0 shipped plus the Windows zip: 5 Windows + 5 macOS (Apple silicon) +
+# 3 Linux files.
 
 on:
   push:
@@ -239,6 +240,7 @@ jobs:
             dist/bedrock-panel-setup.exe
             dist/bedrock-panel-setup.exe.blockmap
             dist/bedrock-panel-portable.exe
+            dist/bedrock-panel-win-x64.zip
             dist/latest.yml
 
   draft:
@@ -261,7 +263,7 @@ jobs:
           set -e
           version="v$(node -p "require('./package.json').version")"
           [ "$TAG" = "$version" ] || { echo "::error::Tag $TAG does not match package.json version $version."; exit 1; }
-          expected="bedrock-panel-setup.exe bedrock-panel-setup.exe.blockmap bedrock-panel-portable.exe latest.yml
+          expected="bedrock-panel-setup.exe bedrock-panel-setup.exe.blockmap bedrock-panel-portable.exe bedrock-panel-win-x64.zip latest.yml
             bedrock-panel-arm64.dmg bedrock-panel-arm64.dmg.blockmap bedrock-panel-arm64.zip bedrock-panel-arm64.zip.blockmap latest-mac.yml
             bedrock-panel_amd64.deb bedrock-panel-x86_64.AppImage latest-linux.yml"
           for f in $expected; do [ -f "artifacts/$f" ] || { echo "::error::missing $f"; exit 1; }; done

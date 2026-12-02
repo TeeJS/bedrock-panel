@@ -4152,6 +4152,7 @@ function initAppUpdater() {
     isPackaged: app.isPackaged,
     currentVersion: app.getVersion(),
     env: process.env,
+    zipCopy: require('./updater').isZipCopy({ platform: process.platform, isPackaged: app.isPackaged, env: process.env, execPath: process.execPath, exists: fs.existsSync }),
     getSettings: () => (config.settings || {}).updates || {},
     readState: () => JSON.parse(fs.readFileSync(updateStatePath(), 'utf8')),
     writeState: (s) => fs.writeFileSync(updateStatePath(), JSON.stringify(s, null, 2)),

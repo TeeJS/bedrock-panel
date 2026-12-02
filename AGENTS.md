@@ -222,9 +222,16 @@ Visual Studio 2022 C++ build tools and a working Python/node-gyp setup. See
   that run from there). Stock electron-builder unpacks to `%TEMP%`; `build-portable-launcher.js`
   patches the launcher template during `npm run dist` to use `%USERPROFILE%\temp` or the folder in
   `settings.portableExtractDir`, which `app/portableExtract.js` mirrors into
-  `<userData>\portable-extract-dir.txt` for the launcher to read. Never run `electron-builder --win`
-  without that step, and keep the pointer file name and encoding (UTF-16LE, no BOM, no newline) in
-  step between the two files; `test/portableExtract.test.js` covers both.
+  `<userData>\portable-extract-dir.txt` for the launcher to read. The patched launcher also reuses
+  an already-unpacked folder (the stock one wipes it on every start and exit, which deletes the
+  files of a running copy when the exe is started twice) and never deletes the folder of a build
+  whose exe is running. Never run `electron-builder --win` without that step, and keep the pointer
+  file name and encoding (UTF-16LE, no BOM, no newline) in step between the two files;
+  `test/portableExtract.test.js` and `test/portableLauncher.test.js` cover them. electron-builder
+  compiles NSIS with warnings as errors, so every label the patch adds must be used.
+- Windows ships three artifacts: installer, portable exe and `bedrock-panel-win-x64.zip`. Only the
+  installed copy self-updates; `isZipCopy()` in `app/updater.js` recognises a zip copy by the missing
+  `Uninstall Bedrock Panel.exe` beside the exe.
 - `PROJECT.md` is a feature charter, not a complete architecture document. Validate its claims
   against current code before using it as implementation guidance.
 - Tests are sparse and do not cover real Electron windows, hardware, dashboards, or packaging.
