@@ -43,18 +43,22 @@ protection and what the knob does in monitor mode):
   header shows a **vX available** link. **Include beta versions** (off by default) also offers
   pre-releases; it's greyed out while automatic updates are off. **Check now** works any time,
   even with automatic updates off. Turning automatic updates off stops all automatic checks,
-  notifications and installs. Both boxes apply on **Save**. The portable version never updates
-  itself; its prompt links to the download instead. On Windows the update's signature is checked
+  notifications and installs. Both boxes apply on **Save**. The portable version and the zip
+  download never update themselves; their prompt links to the download instead. On Windows the update's signature is checked
   with PowerShell, so on a machine where that's a problem, turn automatic updates off and install
   new versions from the [releases page](https://github.com/TeeJS/bedrock-panel/releases).
 - **Portable version → Extract folder** (Software tab, Windows) — `bedrock-panel-portable.exe` is a
-  single file that unpacks Bedrock Panel into a folder each time it starts and runs it from there.
+  single file that unpacks Bedrock Panel into a folder the first time it starts and runs it from
+  there. Later starts reuse that folder, so only the first start of each new version is slow, and
+  starting it again while it is already running just brings the running copy forward. The folder
+  stays on disk (about 300 MB); a new version unpacks beside it and removes the old one, and you
+  can delete the folder yourself at any time while Bedrock Panel is closed.
   It unpacks to `%USERPROFILE%\temp` by default, never into AppData, because security software
   often blocks programs that run from AppData. Enter a full path (`%NAME%` variables are allowed)
   or use **Browse…** to pick another folder; leave the box empty for the default. The line under
   the box shows the folder that will be used and warns if it is inside AppData. The change applies
   on **Save** and takes effect the next time the portable version starts. If the folder can't be
-  created, the default is used. The installed version ignores this setting.
+  created, the default is used. The installed version and the zip download ignore this setting.
 - **Dashboards → Reload hotkey** — a global combo that force-reloads whatever dashboard
   page is currently showing, from anywhere, even when Bedrock Panel isn't focused. Switching
   away to another page and back does **not** reload a dashboard on its own (that's what

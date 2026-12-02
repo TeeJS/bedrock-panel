@@ -105,8 +105,10 @@
     "win": {
       "target": [
         "portable",
-        "nsis"
+        "nsis",
+        "zip"
       ],
+      "artifactName": "bedrock-panel-win-${arch}.${ext}",
       "icon": "app/icon.png",
       "signtoolOptions": {
         "sign": "./sign.js",

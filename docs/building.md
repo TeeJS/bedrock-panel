@@ -62,11 +62,23 @@ feature logs itself unavailable at runtime, it won't block `npm start`.
 `npm run dist` also runs `node build-portable-launcher.js`, which patches electron-builder's
 portable launcher template (`node_modules/app-builder-lib/templates/nsis/portable.nsi`) so
 `bedrock-panel-portable.exe` unpacks under `%USERPROFILE%\temp` (or the folder set in
-**Settings → Software → Portable version**) instead of `%TEMP%`, which is inside AppData.
+**Settings → Software → Portable version**) instead of `%TEMP%`, which is inside AppData, and
+**reuses** that folder on later starts instead of deleting and unpacking it every time. The stock
+launcher wipes the folder on every start and exit, which is slow and deletes the files of a copy
+that is already running when the exe is started twice. The patched launcher holds a per-build
+mutex while it unpacks, writes `bedrock-panel-portable.extracted` when the unpack is complete,
+and removes the folders of other builds that are not running.
 electron-builder gives the portable target no custom script or include, so the template is the
 only place to change it. Unlike the helper builds this step is **fatal**: if a new electron-builder
 release changes that template, the build stops and `build-portable-launcher.js` needs updating.
-The patch is idempotent, and a fresh `npm install` restores the stock template.
+The patch is idempotent. It keeps a pristine copy of the template beside it (`portable.nsi.stock`)
+and always patches from that.
+
+`npm run dist` produces three Windows artifacts: `bedrock-panel-setup.exe` (installer),
+`bedrock-panel-portable.exe` (single file, unpacks once) and `bedrock-panel-win-x64.zip` (unzip
+anywhere and run `Bedrock Panel.exe`; no launcher, no unpacking). The portable exe and a copy run
+from the zip never self-update; the app tells the two apart from an installed copy by the
+`PORTABLE_EXECUTABLE_FILE` variable and by the missing uninstaller beside the exe.
 
 These helpers exist deliberately: features that once shelled out to `powershell.exe`
 (now-playing, foreground-app tracking, window focus, volume reads) now use small signed

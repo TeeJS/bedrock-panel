@@ -40,7 +40,7 @@ function setup(opts = {}) {
   const tokens = [];
   const u = createUpdater({
     autoUpdater: au, isPackaged: opts.isPackaged !== false, currentVersion: '1.0.0',
-    env: opts.env || {},
+    env: opts.env || {}, zipCopy: opts.zipCopy,
     getSettings: () => settings,
     readState: () => stored, writeState: (s) => { stored = JSON.parse(JSON.stringify(s)); },
     showPrompt: (p) => {
@@ -407,6 +407,29 @@ test('portable builds never download: the prompt links to the release page', asy
   s.u.start(); s.timers.advance(FIRST_CHECK_MS);
   s.au.checks[0].resolve(update('1.0.1')); await tick();
   assert.deepStrictEqual(s.prompts[0].buttons, ['Download 1.0.1', 'Skip this version', 'Not now']);
+  assert.deepStrictEqual(s.opened, ['https://github.com/TeeJS/bedrock-panel/releases/tag/v1.0.1']);
+  assert.strictEqual(s.au.downloads.length, 0);
+  assert.strictEqual(s.u.getStatus().portable, true);
+});
+
+test('a copy run from the Windows zip never downloads either, and is recognised by the missing uninstaller', async () => {
+  const { isZipCopy } = require('../app/updater');
+  const base = { platform: 'win32', isPackaged: true, env: {}, execPath: 'D:\\Apps\\Bedrock Panel\\Bedrock Panel.exe' };
+  const probed = [];
+  assert.strictEqual(isZipCopy(Object.assign({}, base, { exists: p => { probed.push(p); return false; } })), true);
+  assert.deepStrictEqual(probed, ['D:\\Apps\\Bedrock Panel\\Uninstall Bedrock Panel.exe']);
+  assert.strictEqual(isZipCopy(Object.assign({}, base, { exists: () => true })), false);                        // installed
+  assert.strictEqual(isZipCopy(Object.assign({}, base, { exists: () => false, env: { PORTABLE_EXECUTABLE_FILE: 'x' } })), false);   // portable
+  assert.strictEqual(isZipCopy(Object.assign({}, base, { exists: () => false, isPackaged: false })), false);    // development
+  assert.strictEqual(isZipCopy(Object.assign({}, base, { exists: () => false, platform: 'darwin' })), false);
+  assert.strictEqual(isZipCopy(Object.assign({}, base, { exists: () => { throw new Error('EPERM'); } })), false);
+  assert.strictEqual(isZipCopy(), false);
+
+  const s = setup({ zipCopy: true, answers: [0] });
+  s.u.start(); s.timers.advance(FIRST_CHECK_MS);
+  s.au.checks[0].resolve(update('1.0.1')); await tick();
+  assert.deepStrictEqual(s.prompts[0].buttons, ['Download 1.0.1', 'Skip this version', 'Not now']);
+  assert.match(s.prompts[0].detail, /runs from the zip download/);
   assert.deepStrictEqual(s.opened, ['https://github.com/TeeJS/bedrock-panel/releases/tag/v1.0.1']);
   assert.strictEqual(s.au.downloads.length, 0);
   assert.strictEqual(s.u.getStatus().portable, true);

@@ -11,7 +11,7 @@
 // - Skip this version is silent until a newer release; Not now re-offers after 24 h or next start.
 // - Turning automatic updates off cancels automatic work; a manual check and the choice made in its
 //   prompt are the user's own and always work.
-// - The portable exe never self-updates: its prompt links to the release page.
+// - The portable exe and a copy run from the zip never self-update: their prompt links to the release page.
 // Everything Electron-specific is injected so the logic runs under node:test with fakes.
 
 const FIRST_CHECK_MS = 60 * 1000;
@@ -23,6 +23,17 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 // Feed versions are untrusted text: only a plain semver ever becomes a URL, under the fixed release path.
 function releasePageUrl(version) { return SEMVER.test(String(version)) ? 'https://github.com/TeeJS/bedrock-panel/releases/tag/v' + encodeURIComponent(version) : null; }
 
+// A Windows copy run from the release zip: packaged, not started by the portable launcher, and with no
+// NSIS uninstaller beside the exe. It must not self-update, because the update is the installer, which
+// would install a second copy elsewhere instead of replacing this one.
+function isZipCopy({ platform, isPackaged, env, execPath, exists } = {}) {
+  if (platform !== 'win32' || !isPackaged || !execPath || typeof exists !== 'function') return false;
+  if (env && env.PORTABLE_EXECUTABLE_FILE) return false;
+  const m = /^(.*)[\\/]([^\\/]+)\.exe$/i.exec(String(execPath));
+  if (!m) return false;
+  try { return !exists(m[1] + '\\Uninstall ' + m[2] + '.exe'); } catch (e) { return false; }
+}
+
 function createUpdater(deps) {
   const au = deps.autoUpdater;
   const now = deps.now || (() => Date.now());
@@ -30,7 +41,8 @@ function createUpdater(deps) {
   const clearT = deps.clearTimeout || clearTimeout;
   const random = deps.random || Math.random;
   const startedAt = now();
-  const portable = !!(deps.env && deps.env.PORTABLE_EXECUTABLE_FILE);
+  const zipCopy = !!deps.zipCopy;
+  const portable = zipCopy || !!(deps.env && deps.env.PORTABLE_EXECUTABLE_FILE);   // neither updates itself
   const supported = !!deps.isPackaged;
   const reason = supported ? null : 'Updates only run in installed builds, not in development runs.';
 
@@ -164,7 +176,7 @@ function createUpdater(deps) {
     const stillAllowed = () => betaStillWanted() && (fromManual || (settings().automatic && offGen === openedAtGen));
     try {
       if (portable) {
-        const r = await deps.showPrompt({ message: 'Bedrock Panel ' + v + ' is available', detail: detail + '\nThis is the portable version, which does not update itself.', buttons: ['Download ' + v, 'Skip this version', 'Not now'], defaultId: 0, cancelId: 2 });
+        const r = await deps.showPrompt({ message: 'Bedrock Panel ' + v + ' is available', detail: detail + (zipCopy ? '\nThis copy runs from the zip download, which does not update itself.' : '\nThis is the portable version, which does not update itself.'), buttons: ['Download ' + v, 'Skip this version', 'Not now'], defaultId: 0, cancelId: 2 });
         if (!stillAllowed()) return;
         const url = releasePageUrl(v);
         if (r === 0) { if (url) safe(() => deps.openExternal(url)); }
@@ -301,4 +313,4 @@ function createUpdater(deps) {
   };
 }
 
-module.exports = { createUpdater, FIRST_CHECK_MS, INTERVAL_MS, JITTER_MS, NOT_NOW_MS, releasePageUrl };
+module.exports = { createUpdater, isZipCopy, FIRST_CHECK_MS, INTERVAL_MS, JITTER_MS, NOT_NOW_MS, releasePageUrl };
