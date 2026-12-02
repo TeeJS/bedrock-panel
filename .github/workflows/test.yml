@@ -37,4 +37,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      # The secret-storage tests call the first-party DPAPI binding, which is compiled, not checked in.
+      - name: Build the DPAPI binding
+        if: matrix.os == 'windows-latest'
+        run: node build-dpapi.js
       - run: npm test
