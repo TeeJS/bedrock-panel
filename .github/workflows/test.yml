@@ -1,0 +1,40 @@
+name: Test
+
+# Runs the unit tests (npm test) on every pull request and on every push to main, so a change does not
+# depend on someone having run them locally. No secrets, no signing, nothing is built or published.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # Node 24 on Windows for the same reason as release.yml; .nvmrc elsewhere.
+      - uses: actions/setup-node@v7
+        if: matrix.os != 'windows-latest'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-node@v7
+        if: matrix.os == 'windows-latest'
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test

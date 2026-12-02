@@ -450,7 +450,7 @@ as a local build, then checks the files themselves rather than the log.
 
 - **Dry run:** Actions → Release → Run workflow (from `main`). The files land as workflow artifacts;
   nothing is published.
-- **Release:** push a tag `vX.Y.Z` equal to `package.json`'s version. The 12 files go onto a **draft**
+- **Release:** push a tag `vX.Y.Z` equal to `package.json`'s version. The 13 files go onto a **draft**
   release (created if none exists for that tag; a tag containing `-` makes a pre-release). Notes and
   publishing stay manual.
 

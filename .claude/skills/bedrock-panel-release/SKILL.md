@@ -54,7 +54,7 @@ until T.J. approves the notes.
 
 **Preferred: GitHub Actions builds all three** (`.github/workflows/release.yml`, `docs/building.md`
 "Releasing from GitHub"). After the bump is pushed and T.J. says go, push the tag:
-`git tag vX.Y.Z <bump-sha>; git push origin vX.Y.Z`. About 15 minutes later the 12 files sit on a draft
+`git tag vX.Y.Z <bump-sha>; git push origin vX.Y.Z`. About 15 minutes later the 13 files sit on a draft
 release (created if none exists; `-` in the tag = pre-release; an existing draft with notes is kept and
 its files are replaced). The jobs fail unless signatures, notarization and every `latest*.yml` check out
 on the files themselves. Check with `gh run list -R TeeJS/bedrock-panel -w Release` and
