@@ -61,13 +61,17 @@ feature logs itself unavailable at runtime, it won't block `npm start`.
 
 `npm run dist` also runs `node build-portable-launcher.js`, which patches electron-builder's
 portable launcher template (`node_modules/app-builder-lib/templates/nsis/portable.nsi`) so
-`bedrock-panel-portable.exe` unpacks under `%USERPROFILE%\temp` (or the folder set in
-**Settings → Software → Portable version**) instead of `%TEMP%`, which is inside AppData, and
-**reuses** that folder on later starts instead of deleting and unpacking it every time. The stock
-launcher wipes the folder on every start and exit, which is slow and deletes the files of a copy
-that is already running when the exe is started twice. The patched launcher holds a per-build
-mutex while it unpacks, writes `bedrock-panel-portable.extracted` when the unpack is complete,
-and removes the folders of other builds that are not running.
+`bedrock-panel-portable.exe` unpacks straight into the folder set in
+**Settings → Software → Portable version** (or `%USERPROFILE%\temp\Bedrock Panel` when none is
+set) instead of `%TEMP%\<build id>`, which is inside AppData, and **reuses** that folder on later
+starts instead of deleting and unpacking it every time. The stock launcher wipes the folder on
+every start and exit, which is slow and deletes the files of a copy that is already running when
+the exe is started twice. The patched launcher holds a mutex while it unpacks and writes the build
+id into `bedrock-panel-portable.extracted` when the unpack is complete; a later start reuses the
+folder only when that id is its own, so a new version unpacks over the old one. It never deletes
+the folder wholesale (only `resources\app.asar.unpacked`), asks the user to quit a copy that is
+still running from the folder, and removes the build-id-named folders that earlier versions of
+the launcher left in the folder and in `%USERPROFILE%\temp`.
 electron-builder gives the portable target no custom script or include, so the template is the
 only place to change it. Unlike the helper builds this step is **fatal**: if a new electron-builder
 release changes that template, the build stops and `build-portable-launcher.js` needs updating.

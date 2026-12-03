@@ -15,12 +15,24 @@ const ENV = {
   TEMP: 'C:\\Users\\pat\\AppData\\Local\\Temp',
 };
 
-test('an empty setting means the default, %USERPROFILE%\\temp, which is outside AppData', () => {
+test('an empty setting means the default, a folder of its own under %USERPROFILE%\\temp, outside AppData', () => {
   const d = pe.describe('', ENV);
   assert.equal(d.valid, true);
   assert.equal(d.usingDefault, true);
-  assert.equal(d.dir, 'C:\\Users\\pat\\temp');
+  assert.equal(d.dir, 'C:\\Users\\pat\\temp\\Bedrock Panel');
   assert.equal(d.underAppData, false);
+});
+
+// The app unpacks straight into the folder, and %USERPROFILE%\temp is shared with other programs.
+test('the old default, entered by hand, means the default and never the shared temp folder itself', () => {
+  for (const typed of ['%USERPROFILE%\\temp', 'c:\\users\\PAT\\Temp\\', '"C:/Users/pat/temp"']) {
+    const d = pe.describe(typed, ENV);
+    assert.deepEqual([d.valid, d.usingDefault, d.dir], [true, true, 'C:\\Users\\pat\\temp\\Bedrock Panel'], typed);
+  }
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-portable-'));
+  assert.equal(pe.syncPointerFile({ userDataDir, value: '%USERPROFILE%\\temp', env: ENV }).action, 'none');
+  assert.equal(fs.existsSync(pe.pointerPath(userDataDir)), false);
+  assert.equal(pe.describe('%USERPROFILE%\\temp\\bp', ENV).usingDefault, false);
 });
 
 test('a custom folder is expanded, normalized and stripped of quotes and trailing slashes', () => {
@@ -37,7 +49,7 @@ test('unusable values are rejected and fall back to the default', () => {
   const d = pe.describe('relative\\folder', ENV);
   assert.equal(d.valid, false);
   assert.equal(d.usingDefault, true);
-  assert.equal(d.dir, 'C:\\Users\\pat\\temp');
+  assert.equal(d.dir, 'C:\\Users\\pat\\temp\\Bedrock Panel');
 });
 
 test('folders inside AppData are flagged, however they are spelled', () => {

@@ -5,8 +5,8 @@
  * bedrock-panel-portable.exe is a self-extracting launcher: it unpacks the whole app to a folder and
  * starts Bedrock Panel.exe from there. Stock electron-builder always unpacks under %TEMP%, which is
  * inside AppData, and endpoint security commonly blocks executables that run from AppData. Our patched
- * launcher (build-portable-launcher.js) unpacks under %USERPROFILE%\temp instead, or under the folder
- * named by settings.portableExtractDir.
+ * launcher (build-portable-launcher.js) unpacks straight into the folder named by
+ * settings.portableExtractDir instead, or into %USERPROFILE%\temp\Bedrock Panel when none is set.
  *
  * The launcher runs BEFORE the app, so it cannot read config.json. The main process mirrors the
  * setting into a one-line pointer file the launcher reads on its next start:
@@ -20,8 +20,11 @@ const nodePath = require('path');
 
 const win = nodePath.win32;
 const POINTER_FILE = 'portable-extract-dir.txt';
-const DEFAULT_SETTING = '%USERPROFILE%\\temp';
-const MAX_LENGTH = 200;   // leaves room for the per-build subfolder and the app's own paths under MAX_PATH
+const DEFAULT_SETTING = '%USERPROFILE%\\temp\\Bedrock Panel';   // keep in step with DEFAULT_DIR in build-portable-launcher.js
+// The default before the launcher unpacked straight into the folder. It is a shared temp folder, so a
+// setting that names it means the default, never "unpack into %USERPROFILE%\temp itself".
+const LEGACY_DEFAULT_SETTING = '%USERPROFILE%\\temp';
+const MAX_LENGTH = 200;   // leaves room for the app's own paths under MAX_PATH
 
 function normalizeSetting(value) {
   if (typeof value !== 'string') return '';
@@ -72,12 +75,15 @@ function isUnderAppData(dir, env) {
 
 function describe(value, env) {
   const raw = normalizeSetting(value);
-  const custom = resolveSetting(raw, env);
+  let custom = resolveSetting(raw, env);
+  const legacy = resolveSetting(LEGACY_DEFAULT_SETTING, env);
+  const isLegacy = !!(custom && legacy && custom.toLowerCase() === legacy.toLowerCase());
+  if (isLegacy) custom = null;
   const fallback = resolveSetting(DEFAULT_SETTING, env);
   const dir = custom || fallback;
   return {
     setting: raw,
-    valid: !raw || !!custom,                 // an empty setting is valid: it means the default
+    valid: !raw || !!custom || isLegacy,     // an empty setting is valid: it means the default
     usingDefault: !custom,
     dir,
     underAppData: !!dir && isUnderAppData(dir, env),
@@ -109,6 +115,6 @@ function syncPointerFile({ userDataDir, value, env, fs = nodeFs } = {}) {
 }
 
 module.exports = {
-  POINTER_FILE, DEFAULT_SETTING, MAX_LENGTH,
+  POINTER_FILE, DEFAULT_SETTING, LEGACY_DEFAULT_SETTING, MAX_LENGTH,
   normalizeSetting, resolveSetting, isUnderAppData, describe, pointerPath, syncPointerFile,
 };

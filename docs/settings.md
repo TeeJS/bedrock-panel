@@ -51,9 +51,11 @@ protection and what the knob does in monitor mode):
   single file that unpacks Bedrock Panel into a folder the first time it starts and runs it from
   there. Later starts reuse that folder, so only the first start of each new version is slow, and
   starting it again while it is already running just brings the running copy forward. The folder
-  stays on disk (about 300 MB); a new version unpacks beside it and removes the old one, and you
-  can delete the folder yourself at any time while Bedrock Panel is closed.
-  It unpacks to `%USERPROFILE%\temp` by default, never into AppData, because security software
+  stays on disk (about 300 MB); a new version replaces the files in place, and you can delete the
+  folder yourself at any time while Bedrock Panel is closed. To start a new version while an older
+  one is still running from the folder, quit the older one first; the launcher says so.
+  The app's files go straight into the folder you set, with no subfolder, so give it a folder of
+  its own. It unpacks to `%USERPROFILE%\temp\Bedrock Panel` by default, never into AppData, because security software
   often blocks programs that run from AppData. Enter a full path (`%NAME%` variables are allowed)
   or use **Browse…** to pick another folder; leave the box empty for the default. The line under
   the box shows the folder that will be used and warns if it is inside AppData. The change applies
