@@ -158,7 +158,7 @@ you want; switch anytime from **Settings** or the tray's **Run mode** menu. → 
 
 Grab a build from the **[Releases](https://github.com/TeeJS/bedrock-panel/releases)** page:
 - **`bedrock-panel-portable.exe`** — Windows x64, run directly, no install. It unpacks once to
-  `%USERPROFILE%\temp` (changeable in Settings → Software), never into AppData, and reuses that
+  `%USERPROFILE%\temp\Bedrock Panel` (changeable in Settings → Software), never into AppData, and reuses that
   folder on later starts.
 - **`bedrock-panel-win-x64.zip`** — the same Windows build as a plain zip: unzip it anywhere and
   run `Bedrock Panel.exe`. Nothing is unpacked at start; update it by unzipping a newer one.

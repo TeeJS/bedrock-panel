@@ -13,16 +13,19 @@
  * electron-builder runs. `npm run dist` does that by running this file first.
  *
  * The patched launcher:
- *   1. picks "<base>\<build id>", where <base> is the folder in
- *      %APPDATA%\bedrock-panel\portable-extract-dir.txt (written by app/portableExtract.js from
- *      settings.portableExtractDir) when that folder can be created, otherwise %USERPROFILE%\temp.
- *      It never falls back to $TEMP: if neither can be created it says so and exits;
- *   2. takes a per-build named mutex, so two launchers never unpack or delete at the same time;
- *   3. REUSES the folder when this build is already unpacked there (a marker file written after a
- *      complete unpack, plus the exe and app.asar). Only a missing or incomplete folder is wiped and
- *      unpacked again;
- *   4. removes the folders of OTHER builds left in <base>, skipping any whose exe is still running;
- *   5. leaves the folder in place when the app exits.
+ *   1. unpacks STRAIGHT INTO the folder in %APPDATA%\bedrock-panel\portable-extract-dir.txt (written
+ *      by app/portableExtract.js from settings.portableExtractDir) when that folder can be created,
+ *      otherwise into %USERPROFILE%\temp\Bedrock Panel. No per-build subfolder. It never falls back
+ *      to $TEMP: if neither can be created it says so and exits;
+ *   2. takes a named mutex, so two launchers never unpack or delete at the same time;
+ *   3. REUSES the folder when THIS build is already unpacked there: a marker file, written after a
+ *      complete unpack, holds the build id; the exe and app.asar must exist too;
+ *   4. otherwise unpacks over what is there (a new version replaces the old one in place). It asks
+ *      the user to quit first when a copy is still running from the folder. It never deletes the
+ *      folder wholesale, only resources\app.asar.unpacked, so files it does not own survive;
+ *   5. removes the build-id-named folders earlier versions of this launcher left behind (inside the
+ *      folder and in %USERPROFILE%\temp), skipping any whose exe is still running;
+ *   6. leaves the folder in place when the app exits.
  * The build id changes with every build, so a new release always unpacks fresh.
  *
  * Unlike the best-effort helper builds, this one is FATAL when the template no longer matches: shipping
@@ -31,7 +34,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const MARKER = '; bedrock-panel:portable-launcher v2';
+const MARKER = '; bedrock-panel:portable-launcher v3';
 const V1_MARKER = '; bedrock-panel:portable-extract-dir';   // the first version of this patch (PR 109)
 const USER_DATA_FOLDER = 'bedrock-panel';             // Electron's userData folder name (package.json "name")
 const POINTER_FILE = 'portable-extract-dir.txt';      // keep in step with app/portableExtract.js
@@ -40,79 +43,119 @@ const EXTRACTED_FILE = 'bedrock-panel-portable.extracted';   // written last, so
 // The three stock lines the patch replaces. Each must appear the stated number of times.
 const ANCHOR_DIR = 'StrCpy $INSTDIR "$TEMP\\${UNPACK_DIR_NAME}"';
 const ANCHOR_ENV = 'System::Call \'Kernel32::SetEnvironmentVariable(t, t)i ("PORTABLE_EXECUTABLE_DIR", "$EXEDIR").r0\'';
-const ANCHOR_RMDIR = 'RMDir /r $INSTDIR';             // twice: before unpacking (kept) and after the app exits (removed)
+const ANCHOR_RMDIR = 'RMDir /r $INSTDIR';             // twice: before unpacking and after the app exits (both removed)
 
 const EXE = '$INSTDIR\\${APP_EXECUTABLE_FILENAME}';
+const LEGACY_BASE = '$PROFILE\\temp';                  // where earlier launchers kept their build-id folders
+const DEFAULT_DIR = LEGACY_BASE + '\\Bedrock Panel';   // keep in step with DEFAULT_SETTING in app/portableExtract.js
+const BUILD_ID_LENGTH = 27;                            // electron-builder's UNPACK_DIR_NAME is a 27-character KSUID
 
-// 1-3: choose the folder, take the mutex, reuse a complete unpack. Falls through to the stock
-// "RMDir /r $INSTDIR / SetOutPath $INSTDIR / unpack" lines when a fresh unpack is needed.
+// 1-4: choose the folder, take the mutex, reuse this build's unpack; otherwise make sure no copy is
+// running from the folder and clear the one subfolder that must not keep stale files. Falls through
+// to the stock "SetOutPath $INSTDIR / unpack" lines, which copy over whatever is there.
 const BLOCK_DIR = [
   MARKER + ' (build-portable-launcher.js; do not edit here)',
-  'Var /GLOBAL bpBase',
+  'Var /GLOBAL bpDir',
+  'Var /GLOBAL bpOld',
   'Var /GLOBAL bpMutex',
-  'StrCpy $bpBase ""',
+  'StrCpy $bpDir ""',
   'ClearErrors',
   'FileOpen $R2 "$APPDATA\\' + USER_DATA_FOLDER + '\\' + POINTER_FILE + '" r',
   'IfErrors bpNoPointer',
-  'FileReadUTF16LE $R2 $bpBase',
+  'FileReadUTF16LE $R2 $bpDir',
   'FileClose $R2',
   'bpNoPointer:',
-  'StrCmp $bpBase "" 0 bpTryBase',
-  'StrCpy $bpBase "$PROFILE\\temp"',
-  'bpTryBase:',
-  'StrCpy $INSTDIR "$bpBase\\${UNPACK_DIR_NAME}"',
+  // the old default, typed in by hand, is a shared temp folder: it gets the default subfolder too
+  'StrCmp $bpDir "' + LEGACY_BASE + '" 0 +2',
+  'StrCpy $bpDir ""',
+  'StrCmp $bpDir "" 0 bpTryDir',
+  'StrCpy $bpDir "' + DEFAULT_DIR + '"',
+  'bpTryDir:',
+  'StrCpy $INSTDIR "$bpDir"',
   'ClearErrors',
   'CreateDirectory "$INSTDIR"',
   'IfErrors 0 bpHaveDir',
-  'StrCmp $bpBase "$PROFILE\\temp" bpNoDir',
-  'StrCpy $bpBase "$PROFILE\\temp"',
-  'Goto bpTryBase',
+  'StrCmp $bpDir "' + DEFAULT_DIR + '" bpNoDir',
+  'StrCpy $bpDir "' + DEFAULT_DIR + '"',
+  'Goto bpTryDir',
   'bpNoDir:',
   'System::Call \'user32::MessageBoxW(p 0, w "Bedrock Panel could not create its folder:$\\r$\\n$INSTDIR", w "Bedrock Panel", i 0x10)\'',
   'SetErrorLevel 1',
   'Quit',
   'bpHaveDir:',
-  'System::Call \'kernel32::CreateMutexW(p 0, i 0, w "BedrockPanelPortable-${UNPACK_DIR_NAME}") p .s\'',
+  'System::Call \'kernel32::CreateMutexW(p 0, i 0, w "BedrockPanelPortable") p .s\'',
   'Pop $bpMutex',
   'System::Call \'kernel32::WaitForSingleObject(p $bpMutex, i 600000) i .s\'',
   'Pop $R2',
-  'IfFileExists "$INSTDIR\\' + EXTRACTED_FILE + '" 0 bpUnpack',
+  'ClearErrors',
+  'FileOpen $R2 "$INSTDIR\\' + EXTRACTED_FILE + '" r',
+  'IfErrors bpUnpack',
+  'FileRead $R2 $R3',
+  'FileClose $R2',
+  'StrCmp $R3 "${UNPACK_DIR_NAME}" 0 bpUnpack',
   'IfFileExists "' + EXE + '" 0 bpUnpack',
   'IfFileExists "$INSTDIR\\resources\\app.asar" 0 bpUnpack',
   'SetOutPath $INSTDIR',
   'Goto bpUnpacked',
   'bpUnpack:',
+  // a copy running from this folder holds its exe open: its files cannot be replaced under it
+  'IfFileExists "' + EXE + '" 0 bpNotRunning',
+  'ClearErrors',
+  'FileOpen $R2 "' + EXE + '" a',
+  'IfErrors 0 bpCloseExe',
+  'System::Call \'kernel32::ReleaseMutex(p $bpMutex)\'',
+  'System::Call \'kernel32::CloseHandle(p $bpMutex)\'',
+  'System::Call \'user32::MessageBoxW(p 0, w "Another version of Bedrock Panel is running from:$\\r$\\n$INSTDIR$\\r$\\n$\\r$\\nQuit it, then start this one again.", w "Bedrock Panel", i 0x30)\'',
+  'SetErrorLevel 1',
+  'Quit',
+  'bpCloseExe:',
+  'FileClose $R2',
+  'bpNotRunning:',
+  'Delete "$INSTDIR\\' + EXTRACTED_FILE + '"',
+  'RMDir /r "$INSTDIR\\resources\\app.asar.unpacked"',
 ];
 
-// After the stock unpack: mark it complete, release the mutex, clear out other builds (4).
+// After the stock unpack: record the build id (5 below reads it on the next start), then remove the
+// build-id-named folders earlier launchers left in this folder and in %USERPROFILE%\temp.
 const BLOCK_AFTER_UNPACK = [
   '!ifdef UNPACK_DIR_NAME',
   '  ClearErrors',
   '  FileOpen $R2 "$INSTDIR\\' + EXTRACTED_FILE + '" w',
-  '  IfErrors +2',
+  '  IfErrors +3',
+  '  FileWrite $R2 "${UNPACK_DIR_NAME}"',
   '  FileClose $R2',
   '  bpUnpacked:',
-  '  FindFirst $R4 $R5 "$bpBase\\*"',
+  '  StrCpy $bpOld "$INSTDIR"',
+  '  bpSweepBase:',
+  '  IfFileExists "$bpOld\\*.*" 0 bpSweepAfter',
+  '  FindFirst $R4 $R5 "$bpOld\\*"',
   '  bpSweep:',
   '  StrCmp $R5 "" bpSweepDone',
-  '  StrCmp $R5 "." bpSweepNext',
-  '  StrCmp $R5 ".." bpSweepNext',
-  '  StrCmp $R5 "${UNPACK_DIR_NAME}" bpSweepNext',
-  '  IfFileExists "$bpBase\\$R5\\' + EXTRACTED_FILE + '" 0 bpSweepNext',
+  '  StrLen $R6 $R5',
+  '  StrCmp $R6 ' + BUILD_ID_LENGTH + ' 0 bpSweepNext',
+  '  StrCmp "$bpOld\\$R5" "$INSTDIR" bpSweepNext',
+  '  IfFileExists "$bpOld\\$R5\\${APP_EXECUTABLE_FILENAME}" 0 bpSweepNext',
+  '  IfFileExists "$bpOld\\$R5\\resources\\app.asar" 0 bpSweepNext',
   '  ClearErrors',
-  '  Delete "$bpBase\\$R5\\${APP_EXECUTABLE_FILENAME}"',
+  '  Delete "$bpOld\\$R5\\${APP_EXECUTABLE_FILENAME}"',
   '  IfErrors bpSweepNext',
-  '  RMDir /r "$bpBase\\$R5"',
+  '  RMDir /r "$bpOld\\$R5"',
   '  bpSweepNext:',
   '  FindNext $R4 $R5',
   '  Goto bpSweep',
   '  bpSweepDone:',
   '  FindClose $R4',
+  '  bpSweepAfter:',
+  '  StrCmp $bpOld "' + LEGACY_BASE + '" bpSweepEnd',
+  '  StrCpy $bpOld "' + LEGACY_BASE + '"',
+  '  Goto bpSweepBase',
+  '  bpSweepEnd:',
   '  System::Call \'kernel32::ReleaseMutex(p $bpMutex)\'',
   '  System::Call \'kernel32::CloseHandle(p $bpMutex)\'',
   '!endif',
 ];
 
+const NO_WIPE_NOTE = '; bedrock-panel: the folder is never wiped; the unpack copies over it (see build-portable-launcher.js)';
 const KEEP_NOTE = '; bedrock-panel: the unpacked folder is kept for the next start (see build-portable-launcher.js)';
 
 function findLines(lines, text) {
@@ -149,6 +192,7 @@ function patchPortableScript(source) {
   // bottom-up, so earlier indexes stay valid
   lines.splice(rmAt[1], 1, ...shaped(lines[rmAt[1]], [KEEP_NOTE]));
   lines.splice(envAt, 0, ...shaped(lines[envAt], BLOCK_AFTER_UNPACK));
+  lines.splice(rmAt[0], 1, ...shaped(lines[rmAt[0]], [NO_WIPE_NOTE]));
   lines.splice(dirAt, 1, ...shaped(lines[dirAt], BLOCK_DIR));
   return { text: lines.join('\n'), changed: true };
 }
@@ -189,7 +233,8 @@ function run(projectDir = __dirname, log = console.log) {
 }
 
 module.exports = {
-  MARKER, V1_MARKER, ANCHOR_DIR, ANCHOR_ENV, ANCHOR_RMDIR, BLOCK_DIR, BLOCK_AFTER_UNPACK, KEEP_NOTE,
+  MARKER, V1_MARKER, ANCHOR_DIR, ANCHOR_ENV, ANCHOR_RMDIR, BLOCK_DIR, BLOCK_AFTER_UNPACK, KEEP_NOTE, NO_WIPE_NOTE,
+  LEGACY_BASE, DEFAULT_DIR, BUILD_ID_LENGTH,
   POINTER_FILE, USER_DATA_FOLDER, EXTRACTED_FILE, V1_BLOCK_LENGTH,
   patchPortableScript, revertV1, templatePath, run,
 };

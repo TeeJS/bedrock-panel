@@ -220,12 +220,14 @@ Visual Studio 2022 C++ build tools and a working Python/node-gyp setup. See
   (384 MB instead of 131 MB). Keep all exclusions in the global `build.files`.
 - The Windows portable build must never unpack into AppData (endpoint security blocks executables
   that run from there). Stock electron-builder unpacks to `%TEMP%`; `build-portable-launcher.js`
-  patches the launcher template during `npm run dist` to use `%USERPROFILE%\temp` or the folder in
-  `settings.portableExtractDir`, which `app/portableExtract.js` mirrors into
+  patches the launcher template during `npm run dist` to unpack straight into the folder in
+  `settings.portableExtractDir` (no per-build subfolder; `%USERPROFILE%\temp\Bedrock Panel` when
+  unset), which `app/portableExtract.js` mirrors into
   `<userData>\portable-extract-dir.txt` for the launcher to read. The patched launcher also reuses
   an already-unpacked folder (the stock one wipes it on every start and exit, which deletes the
-  files of a running copy when the exe is started twice) and never deletes the folder of a build
-  whose exe is running. Never run `electron-builder --win` without that step, and keep the pointer
+  files of a running copy when the exe is started twice); the build id in
+  `bedrock-panel-portable.extracted` tells it whether the folder holds its own build. It must never
+  `RMDir /r` the folder itself, because the user chose it and it may hold other files. Never run `electron-builder --win` without that step, and keep the pointer
   file name and encoding (UTF-16LE, no BOM, no newline) in step between the two files;
   `test/portableExtract.test.js` and `test/portableLauncher.test.js` cover them. electron-builder
   compiles NSIS with warnings as errors, so every label the patch adds must be used.
