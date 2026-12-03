@@ -64,7 +64,11 @@ static class OutlookMeeting {
 
     static object Attach() {
         try { return Marshal.GetActiveObject("Outlook.Application"); }
-        catch { Fail("Classic Outlook is not running (or not in this Windows session). Start OUTLOOK.EXE and try again."); return null; }
+        catch (Exception e) {
+            // Outlook can be running and still refuse the attach, so report what Windows actually said.
+            Fail(string.Format("Could not connect to classic Outlook (error 0x{0:X8}: {1})", Marshal.GetHRForException(e), e.Message.Trim()));
+            return null;
+        }
     }
 
     // "Last, First" -> "First Last", matching the Graph source. No per-user correction tables in
