@@ -313,3 +313,20 @@ would, so the AI notes and the library work unchanged. Speakers come from the re
 layout: the microphone channel is labelled with **Your name**, the system-audio channel "Others";
 one remote voice cannot be told from another. Choose *Diarizer server* for named attendees,
 enrolled voices, and the speaker report. Details and permissions: [macos.md](macos.md).
+
+## Meeting audio on a speaker
+
+**Off by default.** Editor → Settings → Meeting → *Send call audio to a speaker through Music Assistant*.
+
+While one of the **Call apps** holds the microphone, Bedrock Panel sends this computer's system audio (what the
+others say, never your microphone) to Music Assistant's **VBAN Receiver** plugin as 48 kHz, 16-bit stereo over
+UDP. It stops 5 seconds after the call app lets go of the mic. It does not depend on recording.
+
+Set up the plugin in Music Assistant (Settings → Plugins → Add a plugin → VBAN Receiver) with the same UDP port and
+stream name as the editor shows, format S16LE, sample rate 48000, 2 channels, and the sending computer's address.
+
+Bedrock Panel does not choose or start a speaker. With **Busy status** and its Home Assistant (MQTT) option on, the
+busy sensor carries a `meeting_audio` attribute (`true` while audio is being sent) for an automation to act on. The
+playable source in Music Assistant is `<VBAN Receiver instance id>://audio_source/main`.
+
+Everything the computer plays during the call is sent, unencrypted, and played out loud.

@@ -63,6 +63,7 @@ function createPresenceService(deps) {
   let settings = Object.assign({}, DEFAULTS);
   let offTimer = null;
   let lastApplied = null;
+  let meetingAudio = false;   // true while call audio is being sent to a speaker (meetingCast)
 
   const busylight = d.busylight || createBusylightService({ log, hid: d.hid });
   const mqtt = d.mqtt || createPresenceMqtt({ log, mqtt: d.mqttLib, hostname: d.hostname });
@@ -154,7 +155,7 @@ function createPresenceService(deps) {
   function applyOutputs(state) {
     applyLight(state);
     applyWled(state);
-    try { mqtt.publishState(state); } catch (e) {}
+    try { mqtt.publishState(Object.assign({}, state, { meetingAudio })); } catch (e) {}
     try { if (d.onState) d.onState(getState()); } catch (e) {}
   }
 
@@ -195,6 +196,12 @@ function createPresenceService(deps) {
   function stopScheduleWatch() { if (schedTimer) { clearInterval(schedTimer); schedTimer = null; } }
 
   return {
+    setMeetingAudio(on) {
+      if (meetingAudio === !!on) return;
+      meetingAudio = !!on;
+      applyOutputs(presence.getState());
+    },
+
     // Called at boot and whenever the editor saves. Re-applies everything that changed and leaves
     // the live inputs (call/recording/override) alone.
     applySettings(next) {
