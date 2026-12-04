@@ -93,7 +93,8 @@ Productivity and media from one surface.
   optional **Outlook calendar integration** (classic Outlook, COM — no tokens), each
   recording also captures its meeting's details (subject, organizer, attendees, join
   link), which sharpens speaker identification (attendee-guided matching, plus your own
-  mic channel labeled with certainty) and can **name recordings after the meeting**.
+  mic channel labeled with certainty) and can **name recordings after the meeting** — and
+  ad-hoc calls with no calendar entry are named from what was discussed.
   Filing options: per-date or **per-recurring-meeting folders**, a separate clean
   transcript, and a tidy `details\` layout. Multi-select queues and an on-panel notes
   reader included. → [Meeting](docs/meeting.md)

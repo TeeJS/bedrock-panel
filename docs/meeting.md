@@ -150,6 +150,22 @@ automatic gain control. Your meeting app continues to use its own microphone set
   not be read, a `bedrock.filing_warning`. A transcript with no usable date at all stays in
   Transcribed with an error on the row.
 
+  **Ad-hoc meetings are named from what was discussed.** A recording with no calendar entry
+  is just a time stamp (`2026-11-13-09-37-48`). When the analysis gives the meeting a subject
+  in its title line — `# Meeting Analysis — <subject>` (a `:` works too) — that subject becomes
+  the meeting's `title` and joins the stamp in every file name the first time the meeting is
+  published: `2026-11-13-09-37-48-SAP plant copy check.md`, and the same name for its
+  `details\` files (`-diarizer-response.json`, `.capture.json`, `.wav`), the Obsidian vault copy
+  and the task-list entry. The subject is cleaned exactly like a calendar subject (no
+  `/ \ : * ? " < > |`) and cut to 80 characters at a word. The file records
+  `bedrock.title_source: analysis`. No subject in the output: the stamp stays the name, as
+  before. Calendar meetings, and recordings you named yourself, keep their names. A meeting
+  already in Completed is never renamed by a re-analysis; it only takes the new subject as its
+  `title` (and keeps the one it has when the new output gives none). The bundled prompt does not
+  ask for a subject; to get one, add a line to your own copy (**Settings → Meeting → Analysis prompt → Edit prompt file**), such as:
+  *"Always extend the title line to `# Meeting Analysis — <subject>` (em dash): 3–8 plain words,
+  no speaker labels, no dates."*
+
 ### The meeting file
 
 **Settings → Meeting → Advanced settings → Note style** picks one of two shapes. Installs that had
