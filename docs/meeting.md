@@ -330,3 +330,6 @@ busy sensor carries a `meeting_audio` attribute (`true` while audio is being sen
 playable source in Music Assistant is `<VBAN Receiver instance id>://audio_source/main`.
 
 Everything the computer plays during the call is sent, unencrypted, and played out loud.
+
+Leave the computer's sound unmuted. With some audio drivers, muting the computer also silences what Bedrock Panel
+captures, so the speaker goes quiet.
