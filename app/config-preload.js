@@ -110,6 +110,7 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   // see (is a Busylight attached, is the broker connected) rather than only what the user typed.
   busyTest(target) { return ipcRenderer.invoke('busyTest', target); },
   busyStatus() { return ipcRenderer.invoke('busyStatus'); },
+  castInfo() { return ipcRenderer.invoke('castInfo'); },
   // Claude Code voice app: candidate project directories under the configured projects root (Phase 3).
   listProjectDirs(root) { return ipcRenderer.invoke('listProjectDirs', root); },
   // Claude Code voice app: open the user-customizable panel prompt file in the default editor.

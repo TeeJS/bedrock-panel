@@ -4676,7 +4676,7 @@
     const th = currentTheme();
     // Meeting recording settings (config.settings.meeting) — global so auto-record works regardless of
     // which app the panel is showing. Same shape as MEETING_DEFAULTS in main.js.
-    const currentMe = () => Object.assign({ folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: IS_MAC ? 'local' : 'server', analysisAi: 'claude', micDevice: '', echoGate: false, silenceStopMin: 0, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel' }, (config.settings || {}).meeting || {}, ((config.settings || {}).meeting || {}).busyMqttBaseTopic === 'open-quake' ? { busyMqttBaseTopic: 'bedrock-panel' } : {});
+    const currentMe = () => Object.assign({ folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: IS_MAC ? 'local' : 'server', analysisAi: 'claude', micDevice: '', echoGate: false, silenceStopMin: 0, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' }, (config.settings || {}).meeting || {}, ((config.settings || {}).meeting || {}).busyMqttBaseTopic === 'open-quake' ? { busyMqttBaseTopic: 'bedrock-panel' } : {});
     const me = currentMe();
     // Day set for the busylight schedule. Built here so the markup below stays readable; the empty
     // guard matters because ''.split(',') yields [''] and Number('') is 0, which would silently
@@ -4945,10 +4945,10 @@ ${IS_MAC ? `
       <p class="sectitle">Auto-record</p>
       <div class="row"><label class="iconopt" style="width:auto"><input type="checkbox" id="meAuto" ${me.autoRecord ? 'checked' : ''}> Start recording automatically when a call begins</label></div>
       <details class="hint"><summary>Detects when an app below has an active call (its microphone goes live) and starts recording — even if the panel is on another app.</summary> It never triggers on Claude voice or other microphone use.</details>
-      <div id="meAutoDeps"${me.autoRecord ? '' : ' style="display:none"'}>
+      <div id="meAutoDeps"${me.autoRecord || me.castEnabled ? '' : ' style="display:none"'}>
       <div class="row" style="align-items:flex-start"><label>Call apps</label>
         ${appListHtml('meApps', IS_MAC ? 'app name, e.g. zoom' : 'process name, e.g. Zoom.exe')}</div>
-      <p class="hint">Apps that count as a call. Pick from the running apps, or type a process name and press Add.</p>
+      <p class="hint">Apps that count as a call, for auto-record and for meeting audio on a speaker. Pick from the running apps, or type a process name and press Add.</p>
       </div>
       <div class="row" style="margin-top:12px"><label>Stop after silence</label>
         <input type="number" id="meSilence" min="0" step="1" value="${Number(me.silenceStopMin) || 0}" style="width:90px"> <span class="hint" style="margin:0 0 0 8px">minutes (0 = never)</span></div>
@@ -5027,6 +5027,21 @@ ${IS_MAC ? `
         <div class="row"><label>Topic prefix</label>
           <input id="meMqttTopic" value="${esc(me.busyMqttBaseTopic)}" placeholder="bedrock-panel" style="flex:1"></div>
         <div class="row"><button id="meBusyTestMqtt" type="button">Test connection</button> <span id="meBusyTestMqttResult" class="hint" style="margin:0 0 0 10px"></span></div>
+      </div>
+
+      <p class="sectitle">Meeting audio on a speaker</p>
+      <div class="row"><label class="iconopt" style="width:auto"><input type="checkbox" id="meCast" ${me.castEnabled ? 'checked' : ''}> Send call audio to a speaker through Music Assistant</label></div>
+      <details class="hint"><summary>While one of your Call apps (Auto-record section above) is using the microphone, sends what the others say to Music Assistant. Your own microphone is never sent. Muting this computer's sound can silence the speaker too, so leave it unmuted.</summary> It sends everything this computer plays during the call, so other sounds go too. The audio crosses your network unencrypted and plays out loud. It works whether or not you record. Music Assistant needs something to start the speaker: with <b>Busy status</b> and its Home Assistant option on, the busy sensor gets a <code>meeting_audio</code> attribute that a Home Assistant automation can use.</details>
+      <div id="meCastDeps"${me.castEnabled ? '' : ' style="display:none"'}>
+        <div class="row"><label>Music Assistant server</label>
+          <input id="meCastHost" value="${esc(me.castHost)}" placeholder="192.168.1.25" style="flex:1"></div>
+        <p class="hint">The IP address or computer name of the machine running Music Assistant on your network. A web address behind a reverse proxy will not work.</p>
+        <div class="row"><label>UDP port</label>
+          <input type="number" id="meCastPort" min="1" max="65535" value="${Number(me.castPort) || 6980}" style="width:110px"></div>
+        <div class="row"><label>VBAN Stream Name</label>
+          <input id="meCastStream" value="${esc(me.castStream)}" maxlength="16" style="flex:1"></div>
+        <p class="hint">In Music Assistant: Settings → Plugins → Add a plugin → <b>VBAN Receiver</b>. Use the same <b>UDP Port</b> and <b>VBAN Stream Name</b> (letters and numbers only), choose PCM audio format <b>S16LE</b>, sample rate <b>48000</b>, channels <b>2</b>, and set <b>VBAN Sender hostname/IP address</b> to this computer: <b id="meCastIps">looking up…</b></p>
+        <p class="hint">Press Save to apply.</p>
       </div>
 
       <details class="advsec" style="margin-top:22px">
@@ -7056,7 +7071,19 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
         } catch (e) {}
       })();
 
-      document.getElementById('meAuto').onchange = e => { saveMe({ autoRecord: e.target.checked }); const deps = document.getElementById('meAutoDeps'); if (deps) deps.style.display = e.target.checked ? '' : 'none'; };
+      const syncCallApps = () => {   // the Call apps picker serves auto-record and the speaker feature
+        const deps = document.getElementById('meAutoDeps');
+        if (deps) deps.style.display = document.getElementById('meAuto').checked || document.getElementById('meCast').checked ? '' : 'none';
+      };
+      document.getElementById('meAuto').onchange = e => { saveMe({ autoRecord: e.target.checked }); syncCallApps(); };
+      document.getElementById('meCast').onchange = e => { saveMe({ castEnabled: e.target.checked }); document.getElementById('meCastDeps').style.display = e.target.checked ? '' : 'none'; syncCallApps(); };
+      document.getElementById('meCastHost').oninput = e => saveMe({ castHost: e.target.value });
+      document.getElementById('meCastPort').oninput = e => saveMe({ castPort: Number(e.target.value) || 6980 });
+      document.getElementById('meCastStream').oninput = e => saveMe({ castStream: e.target.value.replace(/[^A-Za-z0-9]/g, '') });
+      configApi.castInfo().then(info => {
+        const out = document.getElementById('meCastIps');
+        if (out) out.textContent = (info && info.addresses.join(' or ')) || 'no network address found';
+      });
       document.getElementById('meSilence').onchange = e => saveMe({ silenceStopMin: Math.max(0, parseInt(e.target.value, 10) || 0) });
       document.getElementById('meEcho').onchange = e => saveMe({ echoGate: e.target.checked });
       // Audio-source override: OFF (no meeting mic saved) inherits the app-wide Settings > General >

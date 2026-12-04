@@ -82,6 +82,8 @@ const STATIC_FILES = {
   '/recorderview.js': 'application/javascript; charset=utf-8',
   '/system-audio-capture.js': 'application/javascript; charset=utf-8',
   '/recorder-audio-worklet.js': 'application/javascript; charset=utf-8',
+  '/castview.js': 'application/javascript; charset=utf-8',
+  '/cast-audio-worklet.js': 'application/javascript; charset=utf-8',
   '/slidecapture-view.js': 'application/javascript; charset=utf-8',
   '/diagnosticsview.js': 'application/javascript; charset=utf-8',
   '/discordview.js': 'application/javascript; charset=utf-8',
@@ -104,7 +106,7 @@ let onLucidCleanup = null, onLucidRewrite = null, onLucidReview = null, onLucidS
 const lucidSubscribers = new Set();   // open SSE responses for the LucidType page (pushed by main via lucidBroadcast)
 let diagnosticsHtml = FALLBACK;
 let obsviewHtml = FALLBACK;
-let musicHtml = FALLBACK, githubHtml = FALLBACK, meetingHtml = FALLBACK, keyshortcutsHtml = FALLBACK, recorderHtml = FALLBACK, slideHtml = FALLBACK, lucidtypeHtml = FALLBACK, lucidtypeDictateHtml = FALLBACK, pagesHtml = FALLBACK;
+let musicHtml = FALLBACK, githubHtml = FALLBACK, meetingHtml = FALLBACK, keyshortcutsHtml = FALLBACK, recorderHtml = FALLBACK, slideHtml = FALLBACK, castHtml = FALLBACK, lucidtypeHtml = FALLBACK, lucidtypeDictateHtml = FALLBACK, pagesHtml = FALLBACK;
 // Claude Code voice app wiring (all optional, supplied via start(opts) -- see main.js).
 // Voice-panel app registry: appId (also the URL path prefix) -> { handlers, voiceToken, htmlFile,
 // htmlContent }. `handlers` is a voicepanel-host.js handlers object; every voice app shares the
@@ -765,6 +767,7 @@ async function handler(req, res) {
   if (url === '/lucidtype') return html(res, lucidtypeHtml);
   if (url === '/lucidtype-dictate') return html(res, lucidtypeDictateHtml);   // hidden LucidType capture page
   if (url === '/recorder') return html(res, recorderHtml);   // hidden meeting-recorder capture page
+  if (url === '/cast') return html(res, castHtml);          // hidden speaker-cast capture page
   if (url === '/slidecapture') return html(res, slideHtml);  // hidden slide-capture window
   if (url === '/github') return html(res, githubHtml);
   if (url === '/keyshortcuts') return html(res, keyshortcutsHtml);
@@ -1252,6 +1255,7 @@ function start(opts) {
     lucidtypeDictateHtml = readView('lucidtype-dictate.html', lucidtypeDictateHtml);
     recorderHtml = readView('recorderview.html', recorderHtml);
     slideHtml = readView('slidecapture.html', slideHtml);
+    castHtml = readView('castview.html', castHtml);
     githubHtml = readView('github.html', githubHtml);
     keyshortcutsHtml = readView('keyshortcutsview.html', keyshortcutsHtml);
     pagesHtml = readView('pagesview.html', pagesHtml);

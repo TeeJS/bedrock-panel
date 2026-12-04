@@ -311,6 +311,7 @@ const { knobDefaultFor, parseCustomRing } = require('./knobRouting');   // gener
 const claudeVoiceApprovals = require('./claudevoice-approvals'); // required directly ONLY for the boot-time leftover-hook sweep below
 const { createPresenceService } = require('./presenceService');           // busy light / HA presence fan-out
 const { parseAppList, monitorAllowlist, routeMonitorMessage } = require('./micMonitorRouting');
+const { createMeetingCast } = require('./meetingCast');              // call audio -> a speaker over VBAN
 
 const USER_DIR = app.getPath('userData');
 const CONFIG_PATH = path.join(USER_DIR, 'config.json');                  // writable — works inside a packaged app too
@@ -349,6 +350,7 @@ const mediaKeys = createMediaKeys({ log: message => console.log(message), ensure
   // backend has to be told what "the whole desktop" currently is. Read per move, never cached.
   desktopBounds: () => { try { return linuxPointer.unionBounds(screen.getAllDisplays()); } catch (e) { return null; } } });
 let presenceService = null;   // busy-presence fan-out (Busylight / WLED / HA over MQTT); null until boot
+let meetingCast = null;       // sends call audio to a speaker when that setting is on; null until boot
 let firstRun = false;     // set by loadConfig when there was no prior config (fresh install)
 let micState = false;     // current device mic state (LED follows it)
 let lastDeviceState = {};  // cached from the connector's 'state' events (firmware/luminance/mic) for the diagnostics page
@@ -2445,7 +2447,7 @@ async function meetingActionInner(platform, action) {
 // Settings live under config.settings.meeting (global, like config.settings.monitor) so auto-record
 // works regardless of which app the panel is showing — the meeting page's per-grid options only
 // exist while it's the active app, which is useless for background recording.
-const MEETING_DEFAULTS = { folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: process.platform === 'darwin' ? 'local' : 'server', analysisAi: 'claude', micDevice: '', echoGate: false, silenceStopMin: 0, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel' };
+const MEETING_DEFAULTS = { folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: process.platform === 'darwin' ? 'local' : 'server', analysisAi: 'claude', micDevice: '', echoGate: false, silenceStopMin: 0, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' };
 function meetingSettings() { return Object.assign({}, MEETING_DEFAULTS, (config.settings || {}).meeting || {}); }
 // ---- Software-wide audio defaults (Settings > General > Audio) ----
 // One default mic + speaker for the whole app, stored as device LABELS ('' = OS system default) --
@@ -3159,6 +3161,7 @@ function startMicMonitor() {
         if (routed.recordApp) meetingRecorder.autoStart(routed.recordApp);
         else meetingRecorder.autoStop('call-ended');
       }
+      if (meetingCast) meetingCast.setCall(routed.recordApp);
       if (presenceService) {
         presenceService.setCall(routed.busyActive, routed.busyActive ? (routed.recordApp || routed.apps[0] || null) : null);
       }
@@ -4432,6 +4435,26 @@ app.whenReady().then(async () => {
         presenceService = createPresenceService({ log: msg => console.log('[busy] ' + msg) });
         presenceService.applySettings(meetingSettings());
       } catch (e) { console.log('[busy] presence unavailable: ' + e.message); presenceService = null; }
+      try {
+        meetingCast = createMeetingCast({
+          resolveSettings: () => meetingSettings(),
+          log: msg => console.log('[cast] ' + msg),
+          onActive: on => { if (presenceService) presenceService.setMeetingAudio(on); },
+          createWindow: () => {
+            // The recorder's own trusted session: loopback is only ever registered on pages we ship.
+            const sess = session.fromPartition('persist:recorder');
+            sess.setPermissionRequestHandler(handleDashboardPermissionRequest);
+            enableLoopbackAudioCapture(sess, { onError: err => console.log('[cast] loopback handler error:', err && err.message) });
+            const win = new BrowserWindow({
+              show: false, width: 320, height: 200, skipTaskbar: true,
+              webPreferences: { nodeIntegration: false, contextIsolation: true, backgroundThrottling: false,
+                preload: path.join(__dirname, 'cast-preload.js'), session: sess },
+            });
+            win.loadURL('http://127.0.0.1:' + serverPort + '/cast');
+            return win;
+          },
+        });
+      } catch (e) { console.log('[cast] unavailable: ' + e.message); meetingCast = null; }
       startMicMonitor();
     } catch (e) { reportBootFailure('the meeting recorder', e); try { stopMicMonitor(); } catch (er) {} disposeStage(meetingRecorder); meetingRecorder = null; }
 
@@ -5281,6 +5304,7 @@ app.whenReady().then(async () => {
       || nextMeeting.busyApps !== prevMeeting.busyApps
       || !!nextMeeting.busyEnabled !== !!prevMeeting.busyEnabled) startMicMonitor();
     if (presenceService) { try { presenceService.applySettings(nextMeeting); } catch (e) { console.log('[busy] applySettings: ' + e.message); } }
+    if (meetingCast) { try { meetingCast.refresh(); } catch (e) { console.log('[cast] refresh: ' + e.message); } }
     if (meetingRecorder && nextMeeting.micDevice !== prevMeeting.micDevice) {
       meetingRecorder.setMic(nextMeeting.micDevice);                            // push an edited mic to the recorder
     }
@@ -5408,6 +5432,18 @@ app.whenReady().then(async () => {
   ipcMain.on('recorder-state', (e, state, detail) => { if (fromRecorder(e)) meetingRecorder.onRecorderState(state, detail); });
   ipcMain.on('recorder-ended', e => { if (fromRecorder(e)) meetingRecorder.onEnded(); });
   ipcMain.on('recorder-error', (e, m) => { if (fromRecorder(e)) meetingRecorder.onError(m); });
+  // Speaker-cast window -> main, guarded the same way; the editor asks for this PC's addresses.
+  const fromCast = e => meetingCast && meetingCast.isSender(e.sender);
+  ipcMain.on('cast-pcm', (e, buf) => { if (fromCast(e)) meetingCast.onPcm(buf); });
+  ipcMain.on('cast-error', (e, m) => { if (fromCast(e)) meetingCast.onError(m); });
+  ipcMain.handle('castInfo', e => {
+    if (!isFrom(e, configWin)) return null;
+    const addresses = [];
+    Object.values(require('os').networkInterfaces()).forEach(list => (list || []).forEach(a => {
+      if (a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')) addresses.push(a.address);
+    }));
+    return { addresses, state: meetingCast ? meetingCast.getState() : null };
+  });
   // Slide-capture window -> main, guarded to that window's own webContents.
   const fromSlide = e => slideCapture && slideCapture.isSender(e.sender);
   ipcMain.on('slide-ready', e => { if (fromSlide(e)) slideCapture.onReady(); });
@@ -5657,6 +5693,7 @@ app.on('before-quit', (event) => {
   try { dev.stop(); } catch (e) {}                       // close HID devices + clear keep-alive/rescan timers — an open node-hid handle blocks process exit (Cmd+Q would hang -> force-quit)
   try { oauthHandler.stop(); } catch (e) {}              // stop OAuth callback server + background refresh timers
   try { stopMicMonitor(); } catch (e) {}                 // terminate the native mic-in-use monitor child
+  try { if (meetingCast) meetingCast.stop(); } catch (e) {}
   try { if (presenceService) presenceService.stop(); } catch (e) {}      // clear the busy light now rather than waiting for its 30s timeout, and tell HA we are gone
   try { if (meetingRecorder) meetingRecorder.dispose(); } catch (e) {}   // stop any recording + destroy the hidden capture window
   try { if (slideCapture) slideCapture.dispose(); } catch (e) {}         // destroy the hidden slide-capture window

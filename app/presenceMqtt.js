@@ -86,6 +86,7 @@ function buildPayloads(state) {
       app: s.app || null,
       since: s.since ? new Date(s.since).toISOString() : null,
       recording: !!s.recording,
+      meeting_audio: !!s.meetingAudio,
       override: s.override || 'auto',
     },
   };
