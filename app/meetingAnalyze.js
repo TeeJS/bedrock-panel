@@ -17,7 +17,7 @@
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { safeRelPath, wavDurationMs } = require('./meetingLibrary');
+const { safeRelPath, wavDurationMs, sanitizeSubjectForFilename } = require('./meetingLibrary');
 const { runCopilotBatchPrompt } = require('./copilotvoice-session');
 const claudeAuthMod = require('./claudeAuth');
 const owuiClientMod = require('./owuiClient');
@@ -179,6 +179,30 @@ function sanitizeSubjectFolder(subject) {
   s = s.split(/\s+/).filter(Boolean).join('-');
   while (s.includes('--')) s = s.split('--').join('-');
   return s.replace(/^-+|-+$/g, '');
+}
+
+// Ad-hoc meetings (no calendar entry) are named from what was discussed. The recorder names a
+// calendar meeting <stamp>-<subject> before it is transcribed; an ad-hoc one stays a bare
+// <stamp>, so at first publish the subject the analysis prompt wrote into its title line
+// ("# Meeting Analysis — <subject>", ":" accepted too) becomes the meeting's title and joins the
+// stamp in every file name. No subject in the output: the stamp stays the name, as before.
+const STAMP_BASE = /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/;
+const MAX_SUBJECT_CHARS = 80;   // keeps <stamp>-<subject>-diarizer-response.json well inside Windows path limits
+function subjectFromAnalysis(markdown) {
+  const m = /^#[ \t]+Meeting Analysis[ \t]*(?:—|–|:)[ \t]*(.*?)[ \t#]*$/m.exec(String(markdown || ''));
+  return m ? m[1] : '';
+}
+// The subject as it may appear in a file name: the recorder's own rule for calendar subjects
+// (meetingLibrary.sanitizeSubjectForFilename), markdown emphasis dropped, spaces collapsed, and
+// long subjects cut at a word boundary. '' when nothing usable is left.
+function titleFromSubject(subject) {
+  let s = sanitizeSubjectForFilename(String(subject || '').replace(/[*_`]+/g, '')).replace(/\s+/g, ' ').trim();
+  if (s.length > MAX_SUBJECT_CHARS) {
+    const cut = s.slice(0, MAX_SUBJECT_CHARS);
+    const sp = cut.lastIndexOf(' ');
+    s = sp > MAX_SUBJECT_CHARS / 2 ? cut.slice(0, sp) : cut;
+  }
+  return s.replace(/^[\s.-]+|[\s.-]+$/g, '');
 }
 
 // Mid-meeting highlights → a prompt block, or null when the recording has none. The spans are
@@ -457,11 +481,23 @@ function createMeetingAnalyzer(deps) {
     }
     // Final destination first (date rule and recurring rule included); the meeting file is written there once.
     const target = await resolveTarget(jsonPath, base, opts, kind);
-    const mdPath = target.mdPath;
+    let mdPath = target.mdPath;
     // A finished file already where this transcript would publish: a leftover set (cleared, no
     // model call) or a genuinely different meeting with the same name (refused) — clearLeftovers decides.
     const existingAtTarget = notePaths(path.dirname(mdPath), base, classic).find(p => fsMod.existsSync(p));
     if (kind === 'transcribed' && existingAtTarget) return clearLeftovers(name, jsonPath, base, existingAtTarget);
+    // An ad-hoc meeting (bare time-stamp name, no calendar subject) publishes as <stamp>-<subject>,
+    // a name known only once the model has answered. A finished <stamp>-*.md whose details hold
+    // this exact set under that name is a leftover too (say, its journal was lost): cleared, no model call.
+    const adhoc = kind === 'transcribed' && STAMP_BASE.test(base) && !(target.meta && String(target.meta.subject || '').trim());
+    if (adhoc) {
+      for (const note of renamedNotes(path.dirname(mdPath), base)) {
+        const destBase = meetingRecord.baseOfNote(note);
+        for (const fileDir of meetingRecord.isClassicName(note) ? meetingRecord.sideDirs(note) : [path.join(path.dirname(note), 'details')]) {
+          if (await sourcesAlreadyFiled(jsonPath, base, { mdPath: note, fileDir }, destBase)) return clearLeftovers(name, jsonPath, base, note);
+        }
+      }
+    }
     // The structured-tail contract rides on whatever prompt is configured (built-in or the user's
     // edited copy) — the user's text is never modified, only followed by the fixed block.
     const promptPath = resolvePromptPath();
@@ -566,8 +602,20 @@ function createMeetingAnalyzer(deps) {
     }
 
     const metaObj = metaText ? (() => { try { return JSON.parse(metaText); } catch (e) { return null; } })() : null;
+    // No calendar subject: the title is the subject the analysis wrote into its title line, for a
+    // time-stamp-named meeting or one an earlier analysis already named; without one in this
+    // output, a name an earlier analysis gave is kept. At first publish the subject joins the stamp
+    // in every file name (outBase); a meeting already in completed keeps its file names.
+    const calendarSubject = metaObj && String(metaObj.subject || '').trim();
+    const namedBefore = previousBedrock.title_source === 'analysis' && previousFm && typeof previousFm.title === 'string' ? previousFm.title : '';
+    const analysisTitle = calendarSubject || !(STAMP_BASE.test(base) || namedBefore) ? '' : titleFromSubject(subjectFromAnalysis(markdown)) || namedBefore;
+    const outBase = adhoc && analysisTitle ? base + '-' + analysisTitle : base;
+    if (outBase !== base) {
+      mdPath = path.join(path.dirname(mdPath), classic ? meetingRecord.classicName(outBase) : meetingRecord.minutesName(outBase));
+      log('ad-hoc meeting named from its analysis: ' + outBase);
+    }
     const built = buildFrontmatter({
-      base,
+      base, title: analysisTitle || undefined,
       sources: { transcriptJson: transcript, meta: metaObj, capture: readJsonIfExists(fsMod, path.join(dir, base + '.capture.json')),
         wavDurationMs: wavDurationFromHeader(fsMod, path.join(dir, base + '.wav')) },
       parsed: tail, settings: { myName: resolveMyName ? (resolveMyName() || '') : '' },
@@ -585,7 +633,9 @@ function createMeetingAnalyzer(deps) {
       exports: Object.assign({}, previousBedrock.exports || {}),
       note_style: classic ? 'classic' : 'minutes',
     });
-    if (cleanTranscript !== null) fm.bedrock.clean_transcript = base + '-clean_transcript.txt';
+    if (analysisTitle) fm.bedrock.title_source = 'analysis';
+    else delete fm.bedrock.title_source;
+    if (cleanTranscript !== null) fm.bedrock.clean_transcript = outBase + '-clean_transcript.txt';
     else delete fm.bedrock.clean_transcript;
     assignItemIds(fm, previousFm, now());
     // Which date chose the folder (calendar start, capture start, or the file-name stamp) is
@@ -621,7 +671,7 @@ function createMeetingAnalyzer(deps) {
       const nowBytes = await fsp.readFile(previousPath);
       if (sha256(nowBytes) !== previousHash) throw new Error('meeting file changed during analysis — not published (re-run to analyze the current file)');
       if (ownNoteAppeared()) throw new Error('a meeting file appeared during analysis — not published (re-run to analyze the current file)');
-    } else if (notePaths(path.dirname(mdPath), base, classic).some(p => fsMod.existsSync(p))) {
+    } else if (notePaths(path.dirname(mdPath), outBase, classic).some(p => fsMod.existsSync(p))) {
       throw new Error('a meeting file appeared during analysis — not published (re-run to analyze the current file)');
     }
     const inputsHashNow = async () => sha256([
@@ -639,10 +689,10 @@ function createMeetingAnalyzer(deps) {
     // "committed, with leftovers" — the meeting is done and the next run clears the duplicates.
     let staged = null;
     if (kind === 'transcribed') {
-      staged = await stageSources(jsonPath, base, target);
+      staged = await stageSources(jsonPath, base, target, outBase);
       // Copying a long recording takes time: nothing may have appeared at the destination meanwhile,
       // and the inputs must still be the bytes the analysis describes. Re-checked right before commit.
-      if (notePaths(path.dirname(mdPath), base, classic).some(p => fsMod.existsSync(p))) { await staged.rollback(); throw new Error('a meeting file appeared during analysis — not published (re-run to analyze the current file)'); }
+      if (notePaths(path.dirname(mdPath), outBase, classic).some(p => fsMod.existsSync(p))) { await staged.rollback(); throw new Error('a meeting file appeared during analysis — not published (re-run to analyze the current file)'); }
       if (await inputsHashNow() !== inputHash) { await staged.rollback(); throw new Error('analysis inputs changed during analysis — not published (re-run to analyze the current files)'); }
     } else if (!proposed) await preflightSources(jsonPath, base, target);
     let publishedMd = null;
@@ -693,7 +743,7 @@ function createMeetingAnalyzer(deps) {
     // Classic: the .md is committed; the clean transcript and the record follow. A failure here
     // leaves a note without a (current) record, which the next analysis treats as edited: a
     // proposal, never an overwrite. It is reported, not thrown — the note itself is published.
-    const sideWarning = classic ? await writeClassicSide(mdPath, base, fm, cleanTranscript, Number(previousBedrock.revision) || 0, opts.useDetailsFolder) : null;
+    const sideWarning = classic ? await writeClassicSide(mdPath, outBase, fm, cleanTranscript, Number(previousBedrock.revision) || 0, opts.useDetailsFolder) : null;
     if (staged) {
       // Committed. Sources are already filed; now the originals leave transcribed — companions
       // first, the transcript last, so the Analysis row disappears only when its set is gone. The
@@ -709,11 +759,11 @@ function createMeetingAnalyzer(deps) {
         left = sourceSet(jsonPath, base).map(s => s.name);
       }
       const tl0 = fm.bedrock.exports && fm.bedrock.exports.task_list;
-      if (!sideWarning && !(tl0 && tl0.state === 'succeeded')) batchDone.push({ base, md: mdPath, sidecar: target.meta ? path.join(target.fileDir, base + '.json') : null, meta: target.meta });
+      if (!sideWarning && !(tl0 && tl0.state === 'succeeded')) batchDone.push({ base: outBase, title: fm.title, md: mdPath, sidecar: target.meta ? path.join(target.fileDir, outBase + '.json') : null, meta: target.meta });
       const warnings = [
         sideWarning,
-        sideWarning ? null : await createJoplinNote(base, mdPath, fileText, fm.bedrock.exports),   // no record, no export state: skip rather than half-export
-        sideWarning ? null : await exportToObsidian(base, mdPath, fm.bedrock.exports),
+        sideWarning ? null : await createJoplinNote(outBase, mdPath, fileText, fm.bedrock.exports),   // no record, no export state: skip rather than half-export
+        sideWarning ? null : await exportToObsidian(outBase, mdPath, fm.bedrock.exports),
       ].filter(Boolean);
       const out = { md: relToProcessed(mdPath) };
       if (left.length) { warnings.unshift('committed, with leftovers in transcribed: ' + left.join(', ')); log('analysis committed; cleanup left files in transcribed: ' + left.join(', ')); }
@@ -735,11 +785,11 @@ function createMeetingAnalyzer(deps) {
     const filed = await fileSet(jsonPath, null, null, base, opts, target);
     // Hand-offs happen once per meeting: a re-analysis whose task-list export already succeeded is not listed again.
     const tl = fm.bedrock.exports && fm.bedrock.exports.task_list;
-    if (!sideWarning && !(tl && tl.state === 'succeeded')) batchDone.push({ base, md: mdPath, sidecar: filed ? filed.sidecar : null, meta: filed ? filed.meta : target.meta });
+    if (!sideWarning && !(tl && tl.state === 'succeeded')) batchDone.push({ base, title: fm.title, md: mdPath, sidecar: filed ? filed.sidecar : null, meta: filed ? filed.meta : target.meta });
     const warnings = [
       sideWarning,
-      sideWarning ? null : await createJoplinNote(base, mdPath, fileText, fm.bedrock.exports),   // no record, no export state: skip rather than half-export
-      sideWarning ? null : await exportToObsidian(base, mdPath, fm.bedrock.exports),
+      sideWarning ? null : await createJoplinNote(outBase, mdPath, fileText, fm.bedrock.exports),   // no record, no export state: skip rather than half-export
+      sideWarning ? null : await exportToObsidian(outBase, mdPath, fm.bedrock.exports),
     ].filter(Boolean);
     const out = { md: relToProcessed(mdPath) };
     if (warnings.length) out.warning = warnings.join('\n');
@@ -836,6 +886,20 @@ function createMeetingAnalyzer(deps) {
   function actualName(dir, want) {
     try { return fsMod.readdirSync(dir).find(e => e.toLowerCase() === want.toLowerCase()) || null; } catch (e) { return null; }
   }
+  // A source's name once filed: the same name, or with the <base> prefix swapped for the
+  // meeting's published name (<base>-<subject>) when an ad-hoc meeting was named from its analysis.
+  function filedName(srcName, base, destBase) {
+    if (!destBase || destBase === base || !srcName.toLowerCase().startsWith(base.toLowerCase())) return srcName;
+    return destBase + srcName.slice(base.length);
+  }
+  // Finished notes in `home` named <base>-<something> (a renamed ad-hoc meeting); proposals, conflicts and revisions excluded.
+  function renamedNotes(home, base) {
+    let names = [];
+    try { names = fsMod.readdirSync(home); } catch (e) { return []; }
+    const pre = base.toLowerCase() + '-';
+    return names.filter(n => { const l = n.toLowerCase(); return l.startsWith(pre) && l.endsWith('.md') && !/\.(?:proposed|conflict|rev\d+)\.md$/.test(l); })
+      .map(n => path.join(home, n));
+  }
   function sourceSet(jsonPath, base) {
     const dir = path.dirname(jsonPath);
     const names = [path.basename(jsonPath), base + '.wav', base + '.json', base + '.capture.json', base + '.vtt'].map(n => actualName(dir, n)).filter(Boolean);
@@ -887,10 +951,14 @@ function createMeetingAnalyzer(deps) {
   // beside it byte for byte (the leftover of a cleanup that failed after commit) — remove the
   // originals, no model call — or it is a different meeting with the same name: refuse.
   async function clearLeftovers(name, jsonPath, base, mdPath) {
+    // The sources were filed under the finished file's own name: <base>, or <base>-<subject> for
+    // an ad-hoc meeting named from its analysis.
+    const noteBase = meetingRecord.baseOfNote(mdPath);
+    const destBase = noteBase.toLowerCase().startsWith(base.toLowerCase() + '-') ? noteBase : base;
     // A Classic note may have its sources beside it (Use Details Folder off), so both side folders count.
     let filed = false;
     for (const fileDir of meetingRecord.isClassicName(mdPath) ? meetingRecord.sideDirs(mdPath) : [path.join(path.dirname(mdPath), 'details')]) {
-      if (await sourcesAlreadyFiled(jsonPath, base, { mdPath, fileDir })) { filed = true; break; }
+      if (await sourcesAlreadyFiled(jsonPath, base, { mdPath, fileDir }, destBase)) { filed = true; break; }
     }
     if (!filed) {
       throw new Error('a completed meeting file already exists at ' + relToProcessed(mdPath) + ' — not published (rename the transcript or remove the finished file first)');
@@ -917,7 +985,7 @@ function createMeetingAnalyzer(deps) {
   // Copy every source into the destination details folder and verify each copy by hash. A file
   // already there with the same bytes is accepted as filed; different bytes are a conflict and
   // nothing further is copied. Returns { rollback } — removes only what this call created.
-  async function stageSources(jsonPath, base, target) {
+  async function stageSources(jsonPath, base, target, destBase) {
     const created = [];
     const rollback = async () => {
       for (const c of created.reverse()) await fsp.rm(c.dest, { recursive: !!c.dir, force: true }).catch(e => log('rollback could not remove ' + c.dest + ': ' + e.message));
@@ -929,11 +997,12 @@ function createMeetingAnalyzer(deps) {
       await fsp.mkdir(target.fileDir, { recursive: true });
       await assertInsideProcessed(target.fileDir);
       for (const s of set) {
-        const dest = path.join(target.fileDir, s.name);
+        const leaf = filedName(s.name, base, destBase);
+        const dest = path.join(target.fileDir, leaf);
         if (fsMod.existsSync(dest)) {
           await assertOwned(dest, s.dir);
           const same = s.dir ? await sameTree(s.src, dest) : await sameBytes(s.src, dest);
-          if (!same) throw new Error('source filing conflict: a different "' + s.name + '" already exists in ' + relToProcessed(target.fileDir) + ' — not published');
+          if (!same) throw new Error('source filing conflict: a different "' + leaf + '" already exists in ' + relToProcessed(target.fileDir) + ' — not published');
           continue;   // already filed, byte for byte
         }
         // Registered as ours BEFORE the copy, so a copy that dies halfway (partial bytes) is still
@@ -945,32 +1014,32 @@ function createMeetingAnalyzer(deps) {
           const staging = dest + '.staging-' + process.pid;
           created.push({ dest: staging, dir: true });
           await fsp.cp(s.src, staging, { recursive: true, force: false, errorOnExist: true, dereference: false, verbatimSymlinks: true });
-          if (fsMod.existsSync(dest)) throw new Error('source filing conflict: "' + s.name + '" appeared in ' + relToProcessed(target.fileDir) + ' during filing — not published');
+          if (fsMod.existsSync(dest)) throw new Error('source filing conflict: "' + leaf + '" appeared in ' + relToProcessed(target.fileDir) + ' during filing — not published');
           await fsp.rename(staging, dest);
           created[created.length - 1].dest = dest;
         } else {
           created.push({ dest, dir: false });
           try { await fsp.copyFile(s.src, dest, fsMod.constants ? fsMod.constants.COPYFILE_EXCL : 1); }
           catch (e) {
-            if (e && e.code === 'EEXIST') { created.pop(); throw new Error('source filing conflict: "' + s.name + '" appeared in ' + relToProcessed(target.fileDir) + ' during filing — not published'); }
+            if (e && e.code === 'EEXIST') { created.pop(); throw new Error('source filing conflict: "' + leaf + '" appeared in ' + relToProcessed(target.fileDir) + ' during filing — not published'); }
             throw e;
           }
         }
         const ok = s.dir ? await sameTree(s.src, dest) : await sameBytes(s.src, dest);
-        if (!ok) throw new Error('copy of "' + s.name + '" did not verify — not published');
+        if (!ok) throw new Error('copy of "' + leaf + '" did not verify — not published');
       }
     } catch (e) { await rollback(); throw e; }
     return { rollback };
   }
 
   // Are all of this transcript's sources already in the destination, byte for byte?
-  async function sourcesAlreadyFiled(jsonPath, base, target) {
+  async function sourcesAlreadyFiled(jsonPath, base, target, destBase) {
     const set = sourceSet(jsonPath, base);
     for (const s of set) await assertOwned(s.src, s.dir);
     if (!fsMod.existsSync(target.fileDir)) return false;
     await assertInsideProcessed(target.fileDir);
     for (const s of set) {
-      const dest = path.join(target.fileDir, s.name);
+      const dest = path.join(target.fileDir, filedName(s.name, base, destBase));
       if (!fsMod.existsSync(dest)) return false;
       await assertOwned(dest, s.dir);
       if (!(s.dir ? await sameTree(s.src, dest) : await sameBytes(s.src, dest))) return false;
@@ -1420,7 +1489,7 @@ function createMeetingAnalyzer(deps) {
         '',
       ];
       for (const it of items) {
-        const title = (it.meta && String(it.meta.subject || '').trim()) || it.base;
+        const title = (it.meta && String(it.meta.subject || '').trim()) || it.title || it.base;
         const tags = it.meta
           ? (it.meta.is_recurring ? ' (recurring)' : '') + (it.meta.organizer ? ' — ' + it.meta.organizer : '')
           : '';
@@ -1659,4 +1728,4 @@ function createMeetingAnalyzer(deps) {
   return { start, getState, result, clearQueue, onOutcome, applyProposed, isBusy };
 }
 
-module.exports = { createMeetingAnalyzer, slimTranscript, highlightsBlock, analysisTimeoutMs, CLAUDE_ISOLATION_ARGS, CODEX_ISOLATION_ARGS };
+module.exports = { createMeetingAnalyzer, slimTranscript, highlightsBlock, analysisTimeoutMs, subjectFromAnalysis, titleFromSubject, CLAUDE_ISOLATION_ARGS, CODEX_ISOLATION_ARGS };
