@@ -363,3 +363,27 @@ test('joplin export: id persisted as pending before the request, created with th
   assert.equal(calls.length, 1);                                       // a re-analysis does not export again
   assert.equal(readFrontmatter(fs.readFileSync(s.md, 'utf8')).data.bedrock.exports.joplin.state, 'succeeded');
 });
+
+test('a recording without the other people is noted under the title, not filed as complete, and not re-queued', async () => {
+  const s = setup([output('First pass.')]);
+  fs.writeFileSync(path.join(s.processed, s.base + '.capture.json'), JSON.stringify({ schema: 1, started_at: '2026-10-14T15:57:16-07:00', remote_audio: { missing: true } }));
+  s.an.start(s.json); await drained(s.an);
+  assert.equal(s.an.getState().error, null);
+  const fm = readFrontmatter(fs.readFileSync(s.md, 'utf8'));
+  assert.equal(fm.data.status, 'failed');
+  assert.equal(fm.data['remote-audio-missing'], true);
+  assert.match(fm.body, /^\s*# Meeting Analysis\n\n> \*\*Incomplete:\*\*[^\n]+\n## Summary/);
+  const lib = require('../app/meetingLibrary').createMeetingLibrary({ resolveFolders: () => ({ unprocessed: s.processed, processed: s.processed }) });
+  const row = lib.listFiles('processed').meetings.find(m => m.base === s.base);
+  assert.equal(row.analyzed, true);
+  assert.match(row.warning, /not recorded/);
+});
+
+test('a Classic note carries the same warning in its text', async () => {
+  const s = setup([output('First pass.')], { noteStyle: () => 'classic', filingOptions: () => ({ useDetailsFolder: true, noteStyle: 'classic' }) });
+  fs.writeFileSync(path.join(s.processed, s.base + '.capture.json'), JSON.stringify({ schema: 1, started_at: '2026-10-14T15:57:16-07:00', remote_audio: { missing: true } }));
+  s.an.start(s.json); await drained(s.an);
+  const note = fs.readdirSync(s.processed).find(f => f.endsWith('.md'));
+  assert.match(note, /analysis\.md$/);
+  assert.match(fs.readFileSync(path.join(s.processed, note), 'utf8'), /> \*\*Incomplete:\*\*/);
+});

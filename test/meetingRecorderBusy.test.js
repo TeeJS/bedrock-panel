@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 // Fake capture window and disk writes; control stream completion separately from stop().
-function setup(onRecordingComplete, patchFails, onRecordingDiscarded) {
+function setup(onRecordingComplete, patchFails, onRecordingDiscarded, extra) {
   const endings = [];
   const writes = [];
   const unlinked = [];
@@ -39,7 +39,7 @@ function setup(onRecordingComplete, patchFails, onRecordingDiscarded) {
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../app/meetingRecorder.js'), 'utf8'), sandbox);
   const recorder = sandbox.module.exports.createMeetingRecorder({ defaultFolder: () => 'recordings',
-    recorderUrl: () => 'http://fake/recorder', onRecordingComplete, onRecordingDiscarded,
+    recorderUrl: () => 'http://fake/recorder', onRecordingComplete, onRecordingDiscarded, ...extra,
   });
   recorder.ensureWindow();
   recorder.onReady();
@@ -141,4 +141,20 @@ test('a recording with audio is finalized and never deleted', () => {
   assert.deepEqual(s.writes, [4, 40]);
   assert.deepEqual(s.unlinked, []);
   assert.deepEqual(discarded, []);
+});
+
+test('the call-audio summary lands in the capture sidecar before completion, and missing people are reported', () => {
+  const calls = [];
+  const callAudio = { start: o => calls.push(o.app), process: (b, m) => m.systemRms, restart() {}, warning: () => 'W', stop: () => ({ missing: true }) };
+  let atComplete;
+  const s = setup(() => { atComplete = JSON.parse(Object.values(s.files)[0]); }, false, undefined, { callAudio, onRemoteMissing: n => calls.push(n) });
+  const wav = s.recorder.start('auto', 'ms-teams.exe').file;
+  s.recorder.onPcm(Buffer.alloc(4), { session: 1, micRms: 1, systemRms: 1 });
+  assert.equal(s.recorder.getState().remoteWarning, 'W');
+  s.recorder.stop();
+  s.endings.shift()();
+  assert.deepEqual(calls, ['ms-teams.exe', wav]);
+  assert.equal(atComplete.remote_audio.missing, true);
+  assert.equal(atComplete.app, 'ms-teams.exe');
+  assert.equal(s.recorder.getState().remoteWarning, '');
 });

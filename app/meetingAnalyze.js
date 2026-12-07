@@ -614,14 +614,26 @@ function createMeetingAnalyzer(deps) {
       mdPath = path.join(path.dirname(mdPath), classic ? meetingRecord.classicName(outBase) : meetingRecord.minutesName(outBase));
       log('ad-hoc meeting named from its analysis: ' + outBase);
     }
+    // The recorder found only the user's voice in this recording (callAudio.js): the note says so under
+    // its title, in either note style, and is not filed as complete.
+    const capture = readJsonIfExists(fsMod, path.join(dir, base + '.capture.json'));
+    const remoteMissing = !!(capture && capture.remote_audio && capture.remote_audio.missing);
+    if (remoteMissing) {
+      const note = "> **Incomplete:** the other people's audio was not recorded. Only your side is here.";
+      const title = /^\s*#[ \t][^\n]*\n/.exec(body);
+      body = title ? title[0] + '\n' + note + '\n' + body.slice(title[0].length) : note + '\n\n' + body;
+    }
     const built = buildFrontmatter({
       base, title: analysisTitle || undefined,
-      sources: { transcriptJson: transcript, meta: metaObj, capture: readJsonIfExists(fsMod, path.join(dir, base + '.capture.json')),
+      sources: { transcriptJson: transcript, meta: metaObj, capture,
         wavDurationMs: wavDurationFromHeader(fsMod, path.join(dir, base + '.wav')) },
       parsed: tail, settings: { myName: resolveMyName ? (resolveMyName() || '') : '' },
       tags: joplinNotes.tagsFor ? joplinNotes.tagsFor(base) : [], previous: previousFm, now: now(),
     });
     const fm = built.frontmatter;
+    // 'failed' is the closest status the Minutes format allows; the extra field says what is wrong.
+    if (remoteMissing) { fm.status = 'failed'; fm['remote-audio-missing'] = true; }
+    else delete fm['remote-audio-missing'];
     fm.bedrock = Object.assign({}, fm.bedrock, {
       meeting_id: previousBedrock.meeting_id || newId('mt', now()),
       revision: (Number(previousBedrock.revision) || 0) + 1,

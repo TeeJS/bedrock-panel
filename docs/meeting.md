@@ -58,6 +58,20 @@ can send them to a diarizing transcription server, then to an AI for meeting not
 The recorder captures the microphone without Chromium echo cancellation, noise suppression, or
 automatic gain control. Your meeting app continues to use its own microphone settings.
 
+**Everyone else's side** comes from the Windows default output device. If Zoom or Teams plays through a
+different device (a headset, a second speaker), Bedrock Panel records that device too, for as long as the
+call uses it. On macOS and Linux only the system audio capture is used.
+
+**"Not recording the other people"** appears as a notification and on the Meeting page when the call is on a
+device that can't be recorded, or when you have been talking and nobody else has been heard after
+**Settings → Meeting → Warn if others are silent** minutes (default 2; 0 turns off this second check).
+A long introduction before anyone answers can set it off; it clears once someone else is heard.
+
+A finished call recording with your voice but nobody else's is marked **Other people not recorded** in
+Unprocessed. Its note says so under the title and is not filed as complete: the frontmatter (or the Classic
+tracking file) gets `status: failed` and `remote-audio-missing: true`. Recordings under a minute, or with
+less than 25 seconds of you talking, are not judged.
+
 - A meeting passes through three folders (Settings → Meeting), and each folder means exactly one
   thing:
   - **Unprocessed Recordings** (default `Documents\Bedrock Panel Meetings\unprocessed`) —

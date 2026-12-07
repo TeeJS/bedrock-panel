@@ -74,6 +74,9 @@ function wavHeader(dataBytes) {
  *   setupRecorderSession(s)  -> main attaches permission + loopback handlers to the recorder session
  *   resolveSettings()        -> { meetingFolder, micDevice, echoGate, silenceStopMin }
  *   defaultFolder()          -> fallback folder when meetingFolder is empty
+ *   callAudio                -> optional callAudio.js instance: adds call audio played on a non-default
+ *                               device and watches that the other people are being recorded
+ *   onRemoteMissing(name)    -> optional; the finished recording has the user but not the others
  *   onState(state)           -> optional; called whenever recording state changes
  *   onRecordingComplete(name) -> optional; the WAV is closed and header-patched
  *   onRecordingDiscarded(name) -> optional; the recording captured no audio and its WAV was deleted
@@ -81,6 +84,8 @@ function wavHeader(dataBytes) {
  */
 function createMeetingRecorder(deps) {
   const log = deps.log || function () {};
+  const callAudio = deps.callAudio || null;
+  let capture = null;          // contents of the live recording's .capture.json
   let win = null;
   let ready = false;
   let pendingStart = null;     // start request queued until the window reports ready
@@ -155,13 +160,15 @@ function createMeetingRecorder(deps) {
       }
       return;
     }
+    let systemRms = meta.systemRms;
     try {
       const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+      if (callAudio) { try { systemRms = callAudio.process(b, meta); } catch (e) { log('call audio error: ' + e.message); } }
       stream.write(b);
       dataBytes += b.length;
     } catch (e) { log('wav write error: ' + e.message); }
     // Silence auto-stop: reset the timer on any loud frame; trip it after N minutes quiet.
-    if (meta && (meta.micRms >= SILENCE_RMS || meta.systemRms >= SILENCE_RMS)) lastLoudAt = Date.now();
+    if (meta && (meta.micRms >= SILENCE_RMS || systemRms >= SILENCE_RMS)) lastLoudAt = Date.now();
     else if (silenceStopMs > 0 && lastLoudAt && (Date.now() - lastLoudAt) >= silenceStopMs) stop('silence');
   }
 
@@ -192,6 +199,7 @@ function createMeetingRecorder(deps) {
       return;
     }
     const bytes = dataBytes;
+    endCallAudio();
     sendCmd({ type: 'stop' });
     recording = false;
     stream = null;
@@ -256,20 +264,22 @@ function createMeetingRecorder(deps) {
     // Capture sidecar: the one place the real capture start (with THIS machine's UTC offset at
     // that moment) is recorded. The meeting file's `date` comes from here, never from the analysis
     // time or the calendar's scheduled start. Travels with the wav like the calendar sidecar.
+    capture = {
+      schema: 1,
+      started_at: isoWithOffset(now),
+      tz: localTimeZoneName(),
+      device: micLabel || '',
+      app: app || null,
+      reason: reason || 'manual',
+    };
     try {
-      fs.writeFileSync(filePath.replace(/\.wav$/i, '') + '.capture.json', JSON.stringify({
-        schema: 1,
-        started_at: isoWithOffset(now),
-        tz: localTimeZoneName(),
-        device: micLabel || '',
-        app: app || null,
-        reason: reason || 'manual',
-      }, null, 2));
+      fs.writeFileSync(filePath.replace(/\.wav$/i, '') + '.capture.json', JSON.stringify(capture, null, 2));
     } catch (e) { log('capture sidecar write error: ' + e.message); }
 
     captureSession++;
     warnedStaleSession = false;
     sendCmd({ type: 'start', mic: micLabel, echoGate: !!s.echoGate, sampleRate: SAMPLE_RATE, session: captureSession });
+    if (callAudio) { try { callAudio.start({ apps: s.recordApps, app: triggerApp, warnMin: s.remoteWarnMin }); } catch (e) { log('call audio error: ' + e.message); } }
     log('recording started (' + (reason || 'manual') + (app ? ', app=' + app : '') + ') -> ' + filePath);
     emitState();
     return getState();
@@ -282,9 +292,16 @@ function createMeetingRecorder(deps) {
     return getState();
   }
 
+  function endCallAudio() {
+    if (!callAudio) return null;
+    try { return callAudio.stop(); } catch (e) { log('call audio error: ' + e.message); return null; }
+  }
+
   function finalizeFile(reason) {
     recording = false;
     const done = filePath;
+    const remote = endCallAudio();
+    const sidecar = remote && Object.assign({}, capture, { remote_audio: remote });
     if (stream) {
       const closing = stream;
       const bytes = dataBytes;
@@ -311,8 +328,16 @@ function createMeetingRecorder(deps) {
           head.writeUInt32LE(bytes, 0); fs.writeSync(fd, head, 0, 4, 40);
           fs.closeSync(fd);
         } catch (e) { log('wav header patch error: ' + e.message); }
+        // Before the completion callback, which renames the sidecar along with the WAV.
+        if (sidecar) {
+          try { fs.writeFileSync(done.replace(/\.wav$/i, '') + '.capture.json', JSON.stringify(sidecar, null, 2)); } catch (e) { log('capture sidecar write error: ' + e.message); }
+        }
         log('recording stopped (' + (reason || 'manual') + '), ' + bytes + ' data bytes -> ' + done);
         // File is closed and header-patched — safe for callers to rename/move it now.
+        if (remote && remote.missing) {
+          log('the other people are missing from this recording -> ' + done);
+          try { if (deps.onRemoteMissing) deps.onRemoteMissing(path.basename(done)); } catch (e) {}
+        }
         try { if (deps.onRecordingComplete) deps.onRecordingComplete(path.basename(done)); } catch (e) {}
         finally { finalizingFiles.delete(done); }
       });
@@ -342,6 +367,8 @@ function createMeetingRecorder(deps) {
     micLabel = label || '';
     // Live device change mid-recording; harmless when idle (page keeps it for next start).
     sendCmd({ type: 'setMic', mic: micLabel });
+    // A live mic change reopens the system-audio capture too, on whatever the default output is now.
+    if (recording && callAudio) { try { callAudio.restart(); } catch (e) { log('call audio error: ' + e.message); } }
     return getState();
   }
 
@@ -354,6 +381,7 @@ function createMeetingRecorder(deps) {
       app: triggerApp,
       mic: micLabel,
       error: lastError,
+      remoteWarning: recording && callAudio ? callAudio.warning() : '',
     };
   }
 

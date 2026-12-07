@@ -9,6 +9,7 @@
 // transcriber is using, a header that is not plain PCM WAV, or parts whose formats differ (no resampling).
 
 const path = require('path');
+const { combineRemote } = require('./callAudio');
 const nodeFs = require('fs');
 
 const STAMP = /^(\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})/;
@@ -157,8 +158,11 @@ function mergeRecordings(deps, names) {
   const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } };
   const bases = sorted.map(n => n.replace(/\.wav$/i, ''));
   let capture = null, meetingInfo = null;
+  const remotes = [];
   for (const b of bases) {
-    if (!capture) capture = readJson(path.join(dir, b + '.capture.json'));
+    const c = readJson(path.join(dir, b + '.capture.json'));
+    remotes.push(c && c.remote_audio);
+    if (!capture) capture = c;
     if (!meetingInfo) meetingInfo = readJson(path.join(dir, b + '.json'));
   }
 
@@ -185,7 +189,7 @@ function mergeRecordings(deps, names) {
   try {
     fs.renameSync(tmp, path.join(dir, base + '.wav'));
     if (meetingInfo) fs.writeFileSync(path.join(dir, base + '.json'), JSON.stringify(meetingInfo, null, 2));
-    if (capture) fs.writeFileSync(path.join(dir, base + '.capture.json'), JSON.stringify(Object.assign({}, capture, { merged_from: sorted }), null, 2));
+    if (capture) fs.writeFileSync(path.join(dir, base + '.capture.json'), JSON.stringify(Object.assign({}, capture, { merged_from: sorted, remote_audio: combineRemote(remotes) || undefined }), null, 2));
   } catch (e) {
     return fail('merged file is at ' + path.join(BACKUP_DIR, stamp, '..', path.basename(tmp)) + ' but could not be placed: ' + e.message + ' (originals are in ' + path.join(BACKUP_DIR, stamp) + ')');
   }
