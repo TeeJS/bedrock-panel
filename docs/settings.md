@@ -205,6 +205,8 @@ Recording and transcription for the Meeting panel (details in [meeting.md](meeti
   and default model set there) — the transcript is slimmed to `Speaker: text` lines so local
   models fit it, and an analysis that would be truncated fails loudly instead of writing half
   notes.
+- **Warn if others are silent** — minutes into a call with nobody else heard before Bedrock Panel warns
+  that it isn't recording the other people (default 2, 0 = never). See [meeting.md](meeting.md).
 - **Auto-record / Call apps / Stop after silence / Echo-gate** — unchanged recording
   behavior options. **Call apps** is a chip list: pick from **Add a running app…** (on
   Windows it stores the name with `.exe`, e.g. `ms-teams.exe`, which is what call

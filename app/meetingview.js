@@ -317,6 +317,9 @@ function applyState(st) {
   var recErr = curState.error || '';
   if (recErr && recErr !== shownRecError) statusShow(recErr, true);
   shownRecError = recErr;
+  // Stays up for as long as the other people are not being recorded.
+  var remoteWarn = curState.remoteWarning || '';
+  $('remoteWarn').textContent = remoteWarn ? 'Not recording the other people. ' + remoteWarn : '';
   // volume level (real, from main; when unreadable show a calm "System volume" label, no meter)
   var v = curState.volume;
   var known = (v != null);
@@ -522,8 +525,9 @@ function qSuffix(n) { return n ? ' · ' + n + ' queued' : ''; }
 function sendCmd(url) { fetch(url, { cache: 'no-store' }).catch(function () {}); }
 function fileMeta(f) {
   var sub = (f.durationMs != null ? fmtDur(f.durationMs) + ' · ' : '') + fmtSize(f.size);
+  if (f.remoteMissing) sub += ' · Other people not recorded';
   var meta = document.createElement('div'); meta.className = 'meta';
-  meta.innerHTML = '<div class="fname">' + escHtml(f.name) + '</div><div class="fsub">' + escHtml(sub) + '</div>';
+  meta.innerHTML = '<div class="fname">' + escHtml(f.name) + '</div><div class="fsub' + (f.remoteMissing ? ' err' : '') + '">' + escHtml(sub) + '</div>';
   return meta;
 }
 function rowBtn(label, extraCls) {

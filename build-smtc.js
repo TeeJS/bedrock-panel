@@ -20,6 +20,7 @@ const TARGETS = [
   { src: path.join(NATIVE, 'smtc-control.cs'), out: path.join(OUT_DIR, 'smtc-control.exe') },
   { src: path.join(NATIVE, 'reserved-display.cs'), out: path.join(OUT_DIR, 'reserved-display.exe') },
   { src: path.join(NATIVE, 'mic-session-monitor.cs'), out: path.join(OUT_DIR, 'mic-session-monitor.exe') },
+  { src: path.join(NATIVE, 'call-audio-tap.cs'), out: path.join(OUT_DIR, 'call-audio-tap.exe') },
   { src: path.join(NATIVE, 'sysvolume.cs'), out: path.join(OUT_DIR, 'sysvolume.exe') },
   { src: path.join(NATIVE, 'outlook-meeting.cs'), out: path.join(OUT_DIR, 'outlook-meeting.exe') },
   { src: path.join(NATIVE, 'foreground-watch.cs'), out: path.join(OUT_DIR, 'foreground-watch.exe') },

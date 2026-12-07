@@ -25,6 +25,7 @@ const HELPERS = {
   nowplayingArt:     { win32: 'smtc-art.exe' },
   sysvolume:         { win32: 'sysvolume.exe',           darwin: path.join('mac', 'sysvolume'), linux: LINUX('sysvolume.py') },
   micSessionMonitor: { win32: 'mic-session-monitor.exe', darwin: path.join('mac', 'mic-session-monitor'), linux: LINUX('mic-monitor.py') },
+  callAudioTap:      { win32: 'call-audio-tap.exe' },   // call audio playing on a non-default output device
   foregroundWatch:   { win32: 'foreground-watch.exe',    darwin: path.join('mac', 'foreground-watch') },
   outlookMeeting:    { win32: 'outlook-meeting.exe',   darwin: path.join('mac', 'calendar-meeting') },   // classic Outlook (COM) / macOS Calendar (EventKit): same argv and JSON
   reservedDisplay:   { win32: 'reserved-display.exe',     darwin: path.join('mac', 'reserved-display') },

@@ -109,8 +109,11 @@ function createMeetingLibrary(deps) {
       if (!r.ok) return { analyzed: true, legacy: false, readOnly: true, status: 'unreadable-frontmatter', warning: r.reason };
       const data = r.data;
       if (!validateFrontmatter(data).ok) return { analyzed: true, legacy: false, readOnly: true, status: 'invalid-frontmatter', warning: 'Invalid meeting metadata; file kept read-only' };
-      return { analyzed: data.status === 'complete', legacy: false, readOnly: false, status: data.status || 'unknown',
-        warning: data.bedrock?.extraction === 'malformed' ? 'Structured extraction malformed' : '' };
+      // Analyzed, but the recording lacks the other people: re-running the analysis cannot fix that,
+      // so Batch must not pick it up again.
+      const remoteMissing = data['remote-audio-missing'] === true;
+      return { analyzed: data.status === 'complete' || remoteMissing, legacy: false, readOnly: false, status: data.status || 'unknown',
+        warning: remoteMissing ? "Incomplete: the other people's audio was not recorded" : data.bedrock?.extraction === 'malformed' ? 'Structured extraction malformed' : '' };
     } catch (e) { return { analyzed: false, legacy: false, readOnly: true, status: 'unreadable', warning: 'Meeting file unreadable' }; }
   }
 
@@ -237,6 +240,10 @@ function createMeetingLibrary(deps) {
           const candidates = [path.join(home, b + '.md'), path.join(home, b + '-analysis.md'), path.join(dirAbs, b + '-analysis.md')];
           const note = candidates.find(p => contained(p, base) && fsMod.existsSync(p));
           entry.analyzed = note ? noteState(note).analyzed : false;
+        }
+        // Flagged by the recorder when it stopped: only the user's own voice was captured.
+        if (kind === 'unprocessed' && /\.wav$/i.test(ent.name)) {
+          try { entry.remoteMissing = JSON.parse(fsMod.readFileSync(abs.replace(/\.wav$/i, '.capture.json'), 'utf8')).remote_audio?.missing === true; } catch (e) { /* no sidecar */ }
         }
         files.push(entry);
       } catch (e) { /* raced deletion — skip */ }
