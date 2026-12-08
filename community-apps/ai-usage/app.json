@@ -1,7 +1,7 @@
 {
   "id": "ai-usage",
   "name": "AI Usage",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "description": "At-a-glance usage monitor for Claude (Claude Code & Cowork), ChatGPT/Codex, and GitHub Copilot. Reads local Claude/Codex session logs and the GitHub billing API.",
   "entry": "index.html",
   "served": true,
@@ -38,6 +38,22 @@
       "default": true,
       "serverOnly": true,
       "help": "Reads your live Claude usage via your local Claude sign-in (~/.claude/.credentials.json, backed up before any token refresh) and polls api.anthropic.com at most every 5 min. Account-wide — matches on every machine. Turn off to show only local token stats."
+    },
+    {
+      "key": "haUrl",
+      "label": "Home Assistant URL (Claude accounts)",
+      "type": "text",
+      "default": "",
+      "serverOnly": true,
+      "help": "e.g. https://ha.example.com. With the token below, the Claude card shows Personal and Work 5-hour/weekly limits from Home Assistant helpers (claude_personal_*, claude_work_*) instead of this PC's Claude login. Leave blank for the old single-account behavior."
+    },
+    {
+      "key": "haToken",
+      "label": "Home Assistant long-lived token",
+      "type": "secret",
+      "default": "",
+      "serverOnly": true,
+      "help": "A long-lived access token from your HA profile page. Used only server-side to read the helper states; never sent to the page."
     },
     {
       "key": "claudePath",

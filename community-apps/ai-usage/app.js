@@ -1,6 +1,6 @@
 'use strict';
 
-const RUNNING_VERSION = '1.0.9';
+const RUNNING_VERSION = '1.1.0';
 const params = new URLSearchParams(location.search);
 const refreshSeconds = Math.max(15, Math.min(300, parseInt(params.get('refreshSeconds'), 10) || 30));
 const PERIODS = ['today', '7d', '30d', 'all'];
@@ -71,6 +71,11 @@ function errState(msg) { return '<div class="state err"><h3>Error</h3><p>' + esc
 // ── Cards ───────────────────────────────────────────────────────────────────
 function claudeCard(d) {
   if (!d.ok) return card(ACCENT.claude, head('Claude', 'Code &middot; Cowork', '') + errState(d.error));
+  if (d.accounts) {
+    const g = d.accounts.map(ac => '<div class="acct">' + esc(ac.label) + (ac.stale ? ' <span class="stale">&middot; stale' + (ac.updatedAt ? ' ' + ago(Date.now() - ac.updatedAt * 1000) : '') + '</span>' : '') + '</div>'
+      + '<div class="gauges">' + ring('5-hour', ac.limit.fiveHourPct, ac.limit.fiveHourResetsAt) + ring('Weekly', ac.limit.weeklyPct, ac.limit.weeklyResetsAt) + '</div>').join('');
+    return card(ACCENT.claude, head('Claude', 'Personal &middot; Work', '', 'good') + g);
+  }
   if (d.limit) {
     const g = '<div class="gauges">'
       + ring('5-hour', d.limit.fiveHourPct, d.limit.fiveHourResetsAt)

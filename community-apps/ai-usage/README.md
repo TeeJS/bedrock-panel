@@ -50,3 +50,11 @@ Rotate to cycle the time period; single-press to refresh now.
 - Claude panel: [Claude Code](https://claude.com/claude-code) session logs on this machine.
 - ChatGPT panel: the [Codex CLI](https://github.com/openai/codex) used on this machine.
 - Copilot panel: a directly billed personal Copilot plan and a GitHub token with Plan read access.
+
+## Multiple Claude accounts via Home Assistant (v1.1.0)
+
+Set **Home Assistant URL** and **Home Assistant long-lived token** in the options and the Claude
+card shows Personal and Work 5-hour/weekly limits read from HA helpers (`input_number.claude_<account>_5h_usage`,
+`_weekly_usage`, and `input_datetime.claude_<account>_5h_reset`, `_weekly_reset`, `_updated`, for `personal`
+and `work`). Each PC publishes its own account to HA; the panel never touches the Claude login in this mode.
+An account not updated for 15 minutes is labelled stale. Leave the fields blank for the old single-account mode.

@@ -139,3 +139,6 @@ button:focus:not(:focus-visible) { outline: none; }
 .state ol b { color: var(--ink); }
 .scan { display: inline-block; width: 18px; height: 18px; border: 3px solid var(--track); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.acct { font-size: 15px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
+.acct .stale { color: var(--warning); }

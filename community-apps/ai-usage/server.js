@@ -480,7 +480,53 @@ function parseClaudeUsage(j, plan) {
     },
   };
 }
+// ── Claude limits from Home Assistant (multi-account) ──────────────────────────
+// Each PC publishes its own account's 5-hour/weekly numbers into HA helpers
+// (input_number/input_datetime claude_<account>_*). Reading them here means the panel
+// never touches the Claude login or refreshes a token, so it can't race the publishers.
+const HA_ACCOUNTS = [['personal', 'Personal'], ['work', 'Work']];
+const HA_STALE_SEC = 900;
+let haClaudeCache = { at: 0, data: null };
+function haTemplate() {
+  const parts = HA_ACCOUNTS.map(([k]) => "'" + k + "': {"
+    + "'f': states('input_number.claude_" + k + "_5h_usage'),"
+    + "'w': states('input_number.claude_" + k + "_weekly_usage'),"
+    + "'fr': state_attr('input_datetime.claude_" + k + "_5h_reset','timestamp'),"
+    + "'wr': state_attr('input_datetime.claude_" + k + "_weekly_reset','timestamp'),"
+    + "'u': state_attr('input_datetime.claude_" + k + "_updated','timestamp')}");
+  return '{{ {' + parts.join(',') + '} | tojson }}';
+}
+async function haClaudeLimits(options) {
+  const now = Date.now();
+  if (haClaudeCache.data && now - haClaudeCache.at < 30000) return haClaudeCache.data;
+  const base = String(options.haUrl).trim().replace(/\/+$/, '');
+  let res;
+  try {
+    res = await fetch(base + '/api/template', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + String(options.haToken).trim(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ template: haTemplate() }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (e) { return haClaudeCache.data || { limitError: 'Home Assistant unreachable' }; }
+  if (res.status === 401) return { limitError: 'Home Assistant token rejected' };
+  if (!res.ok) return haClaudeCache.data || { limitError: 'Home Assistant HTTP ' + res.status };
+  let j; try { j = JSON.parse(await res.text()); } catch (e) { return { limitError: 'Home Assistant: bad response' }; }
+  const accounts = HA_ACCOUNTS.map(([k, label]) => {
+    const a = j[k] || {};
+    const upd = toEpoch(a.u);
+    return {
+      key: k, label,
+      limit: { fiveHourPct: pctOf(a.f), fiveHourResetsAt: toEpoch(a.fr), weeklyPct: pctOf(a.w), weeklyResetsAt: toEpoch(a.wr) },
+      updatedAt: upd, stale: !upd || (now / 1000 - upd) > HA_STALE_SEC,
+    };
+  });
+  const data = { accounts };
+  haClaudeCache = { at: now, data };
+  return data;
+}
 async function claudeLimits(options) {
+  if (String(options.haUrl || '').trim() && String(options.haToken || '').trim()) return haClaudeLimits(options);
   const file = path.join(homeSub('.claude', options.claudePath), '.credentials.json');
   const now = Date.now();
   if (now - claudeUsageCache.at < CLAUDE_MIN_INTERVAL && (claudeUsageCache.data || claudeUsageCache.error)) {
