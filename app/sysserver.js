@@ -1117,8 +1117,8 @@ async function handler(req, res) {
     const cmd = url.slice('/highlight/'.length);
     return runRemote(res, onHighlight, 'highlight command failed', cmd);
   }
-  if (url === '/meeting-record/start' || url === '/meeting-record/stop') {
-    return runRemote(res, onMeetingRecord, 'record command failed', url.endsWith('/start') ? 'start' : 'stop');
+  if (url === '/meeting-record/start' || url === '/meeting-record/stop' || url === '/meeting-record/room') {
+    return runRemote(res, onMeetingRecord, 'record command failed', url.slice('/meeting-record/'.length));
   }
   if (url.indexOf('/meeting-set-panels/') === 0) {
     return runRemote(res, onMeetingRecord, 'set-panels failed', 'setPanels', decodeURIComponent(url.slice('/meeting-set-panels/'.length)));

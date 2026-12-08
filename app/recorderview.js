@@ -21,6 +21,7 @@ var curSession = 0;        // main's recording session id, echoed back on every 
 var curMicLabel = '';      // '' = system default
 var curEchoGate = false;   // faithful capture by default (set per command)
 var curSampleRate = 16000;
+var curRoom = false;       // in-room recording: one mic hearing everyone, no system audio
 
 // ---- label -> deviceId resolution (momentary grant then enumerate) ----
 function resolveMicDeviceId(label) {
@@ -32,6 +33,29 @@ function resolveMicDeviceId(label) {
       return d ? d.deviceId : '';   // missing device -> system default, never a hard fail
     });
   }).catch(function () { return ''; });
+}
+
+// In-room recording uses the computer's own mic, never a headset. Chromium ends USB device labels with
+// (vid:pid) and Bluetooth ones with (Bluetooth).
+function pickBuiltInMic(devs) {
+  var own = devs.filter(function (d) {
+    return d.kind === 'audioinput' && d.label && d.deviceId !== 'default' && d.deviceId !== 'communications' &&
+      !/\([0-9a-f]{4}:[0-9a-f]{4}\)|bluetooth|hands-?free|headset|headphone|airpods|iphone|virtual|cable|vb-audio|voicemeeter|steam|stereo mix|line in/i.test(d.label);
+  });
+  return own.find(function (d) { return /\barray\b|internal|built-?in|macbook|digital mic/i.test(d.label); }) || (own.length === 1 ? own[0] : null);
+}
+// Resolves to { id, label }. Never falls back to another mic: the default is often a headset that records silence here.
+function resolveRoomMic(label) {
+  return navigator.mediaDevices.enumerateDevices().then(function (devs) {
+    if (devs.some(function (d) { return d.kind === 'audioinput' && d.label; })) return devs;
+    return navigator.mediaDevices.getUserMedia({ audio: true }).then(function (tmp) {
+      return navigator.mediaDevices.enumerateDevices().then(function (d) { tmp.getTracks().forEach(function (t) { t.stop(); }); return d; });
+    });
+  }).then(function (devs) {
+    var d = label ? devs.find(function (x) { return x.kind === 'audioinput' && x.label === label; }) : pickBuiltInMic(devs);
+    if (!d) throw new Error((label ? label + ' is not connected.' : 'No built-in microphone found.') + ' Choose one in Settings → Meeting → In room microphone.');
+    return { id: d.deviceId, label: d.label };
+  });
 }
 
 function stopCapture() {
@@ -49,12 +73,13 @@ function startCapture() {
   var gen = captureGen;
   var session = curSession;
   setStatus('starting');
-  resolveMicDeviceId(curMicLabel).then(function (deviceId) {
+  var room = curRoom, roomLabel = '';
+  (room ? resolveRoomMic(curMicLabel).then(function (m) { roomLabel = m.label; return m.id; }) : resolveMicDeviceId(curMicLabel)).then(function (deviceId) {
     if (gen !== captureGen) return null;   // stopped or superseded while resolving
     var micConstraints = {
       echoCancellation: false,
       noiseSuppression: false,
-      autoGainControl: false,
+      autoGainControl: room,   // in a room, people sit far from the mic
     };
     // `exact`: with `ideal`, Chromium opens the Windows default mic instead of this one. An
     // unplugged mic still falls back to the system default — SystemAudioCapture retries without
@@ -63,7 +88,8 @@ function startCapture() {
 
     var c = new window.SystemAudioCapture({
       sampleRate: curSampleRate,
-      echoGate: curEchoGate,
+      echoGate: curEchoGate && !room,
+      micOnly: room,
       micConstraints: micConstraints,
       onPcm: function (int16, meta) {
         if (gen !== captureGen) return;    // superseded capture — never write into a live file
@@ -85,7 +111,7 @@ function startCapture() {
   }).then(function (c) {
     if (!c) return;                        // superseded — a newer start owns the status
     setStatus('recording');
-    api.sendState('recording');
+    api.sendState('recording', roomLabel);
   }).catch(function (err) {
     if (gen !== captureGen) return;
     stopCapture();
@@ -100,6 +126,7 @@ api.onCommand(function (msg) {
     curMicLabel = msg.mic || '';
     curEchoGate = !!msg.echoGate;
     curSampleRate = msg.sampleRate || 16000;
+    curRoom = !!msg.room;
     curSession = msg.session || 0;   // stamped onto this recording's frames; setMic restarts keep it
     startCapture();
   } else if (msg.type === 'stop') {

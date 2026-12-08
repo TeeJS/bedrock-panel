@@ -72,6 +72,18 @@ Unprocessed. Its note says so under the title and is not filed as complete: the 
 tracking file) gets `status: failed` and `remote-audio-missing: true`. Recordings under a minute, or with
 less than 25 seconds of you talking, are not judged.
 
+**In room** records a meeting you attend in a conference room with its own speaker and microphones, without
+touching Teams. Tap **In room** beside Record, or right-click the Bedrock Panel tray icon → **Record in room**
+(the panel is usually back at your desk). Stop it from either place. It uses the computer's built-in microphone,
+or the one picked in **Settings → Meeting → In room microphone**, and never falls back to a headset.
+
+- The computer is kept awake while it records. Leave the lid open.
+- One microphone hears everyone, so it is written to both channels, and the transcription server tells people
+  apart by voice, you included. People far from the computer come out fainter and are named less reliably.
+- Automatic gain control is on for these recordings only.
+- If a call is already being recorded, **Switch to recording the room** ends that recording and starts this one.
+- With the built-in macOS engine everyone is labelled "Others".
+
 - A meeting passes through three folders (Settings → Meeting), and each folder means exactly one
   thing:
   - **Unprocessed Recordings** (default `Documents\Bedrock Panel Meetings\unprocessed`) —

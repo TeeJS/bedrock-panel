@@ -195,6 +195,8 @@ Recording and transcription for the Meeting panel (details in [meeting.md](meeti
   calendar entry) — never the day it was processed.
 - **Microphone** — the mic recorded as your channel. This must be the same mic you use
   with Teams; it can also be changed from the panel's Settings row.
+- **In room microphone** — the mic **In room** / **Record in room** uses. Default: the computer's built-in
+  microphone, found automatically. See [meeting.md](meeting.md).
 - **Transcription Server** — the tts-sst / meeting-diarizer URL (either the base URL or
   the full `/transcribe` URL works; default `http://127.0.0.1:10301/transcribe`). Wire
   protocol: [meetings-api.md](meetings-api.md). Changes apply when you **Save** (button

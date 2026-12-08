@@ -128,6 +128,7 @@ $('shareScreen').onclick = function () { fireAction(platform, 'share', 'Share sc
 var wrap = $('wrap');
 var recHost = $('recHost');
 recHost.innerHTML =
+  '<button id="roomToggle" class="press foc" type="button"><span class="dot"></span>In room</button>' +
   '<button id="recToggle" class="press foc" type="button"><span class="dot"></span>Record</button>' +
   '<div id="pill" style="display:none"><span class="dot"></span><span class="txt">Recording</span>' +
   '<span class="t" id="pillDur">00:00</span>' +
@@ -329,7 +330,10 @@ function applyState(st) {
   $('volTrack').style.display = known ? '' : 'none';
   $('volFill').style.width = (known ? Math.max(0, Math.min(100, v)) : 0) + '%';
   // header: Record button vs live pill (top-right indicator — unchanged by the big button)
-  $('recToggle').style.display = live ? 'none' : 'flex';
+  $('recToggle').style.display = $('roomToggle').style.display = live ? 'none' : 'flex';
+  $('pill').querySelector('.txt').textContent = curState.inRoom ? 'Recording room' : 'Recording';
+  $('micRow').style.display = curState.inRoom ? 'none' : '';   // the call mic; not what a room recording uses
+  $('recRoom').style.display = live && !curState.inRoom ? '' : 'none';
   $('pill').style.display = live ? 'flex' : 'none';
   syncBigRec();   // optional big Record button beside Hang Up mirrors the same live state
   // popover open + mode
@@ -357,12 +361,13 @@ $('recClose').onclick = function () { drawerManual = false; applyState(curState)
 $('pill').onclick = function (e) { if (e.target.closest('#pillStop')) return; drawerManual = true; applyState(curState); };
 $('pillStop').onclick = function () { doStop(); };
 $('recStopBig').onclick = function () { doStop(); };
-function doStart() {
-  fetchJson('/meeting-record/start')
+function doStart(how) {
+  fetchJson('/meeting-record/' + (how || 'start'))
     .then(function (r) { if (r && r.error) statusShow(r.error, true); drawerManual = false; if (r && r.state) applyState(r.state); pollState(); })
     .catch(function () { statusShow('Could not start recording', true); });
 }
 $('recStart').onclick = function () { doStart(); };
+$('roomToggle').onclick = $('recRoom').onclick = function () { doStart('room'); };
 function doStop() {
   fetchJson('/meeting-record/stop')
     .then(function (r) { drawerManual = false; if (r && r.state) applyState(r.state); pollState(); })

@@ -21,6 +21,8 @@
 //                         this false for faithful capture.
 //   systemGateThreshold   RMS above which system audio counts as "playing".
 //   micConstraints        getUserMedia audio constraints for the mic.
+//   micOnly               no system audio: the mic goes into both channels, and a
+//                         mic that can't be opened fails instead of falling back.
 //   onPcm(pcm, meta)      REQUIRED. Interleaved stereo int16 [mic0,sys0,...].
 //                         Buffer is reused — copy it if retained past the call.
 //   onSourceEnded()       fired once if the shared source ends (Stop sharing).
@@ -59,6 +61,7 @@ class SystemAudioCapture {
       bufferSize: options.bufferSize != null ? options.bufferSize : 4096,
       echoGate: options.echoGate != null ? options.echoGate : true,
       systemGateThreshold: options.systemGateThreshold != null ? options.systemGateThreshold : 0.005,
+      micOnly: !!options.micOnly,
       onPcm: options.onPcm,
       micConstraints: options.micConstraints,
       onSourceEnded: options.onSourceEnded,
@@ -90,7 +93,7 @@ class SystemAudioCapture {
       try { return await navigator.mediaDevices.getUserMedia({ audio: micAudio }); }
       catch (e) {
         const n = e && e.name;
-        if (!(micAudio && micAudio.deviceId) || n === 'NotAllowedError' || n === 'SecurityError') throw e;
+        if (this.opts.micOnly || !(micAudio && micAudio.deviceId) || n === 'NotAllowedError' || n === 'SecurityError') throw e;
         const plain = Object.assign({}, micAudio); delete plain.deviceId;
         this.micFellBack = true;
         return navigator.mediaDevices.getUserMedia({ audio: plain });
@@ -101,6 +104,7 @@ class SystemAudioCapture {
       usingHeadphones(),
       openMic(),
       (async () => {
+        if (this.opts.micOnly) return null;
         // Ask for video too (Electron requires it), then discard it — we only
         // want the loopback audio track the main-process handler attaches.
         const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
@@ -126,7 +130,7 @@ class SystemAudioCapture {
     if (micRes.status === 'rejected' || systemRes.status === 'rejected') {
       // Roll back whatever succeeded so we never leak a live mic/loopback.
       if (micRes.status === 'fulfilled') micRes.value.getTracks().forEach(t => t.stop());
-      if (systemRes.status === 'fulfilled') systemRes.value.getTracks().forEach(t => t.stop());
+      if (systemRes.status === 'fulfilled' && systemRes.value) systemRes.value.getTracks().forEach(t => t.stop());
       this.state = 'idle';
       throw micRes.status === 'rejected' ? micRes.reason : systemRes.reason;
     }
@@ -137,7 +141,7 @@ class SystemAudioCapture {
     // recording starts next. Release the streams and stay idle instead.
     if (gen !== this.gen) {
       micRes.value.getTracks().forEach(t => t.stop());
-      systemRes.value.getTracks().forEach(t => t.stop());
+      if (systemRes.value) systemRes.value.getTracks().forEach(t => t.stop());
       this.state = 'idle';
       return;
     }
@@ -149,7 +153,7 @@ class SystemAudioCapture {
     // Auto-stop when the shared source goes away. On Windows/Linux the track
     // fires "ended"; our own stop() calls track.stop() which does NOT fire
     // "ended", so this won't double-trigger on a manual stop.
-    const sysTrack = this.systemStream.getAudioTracks()[0];
+    const sysTrack = (this.systemStream || this.micStream).getAudioTracks()[0];
     this.endedHandler = () => { if (this.opts.onSourceEnded) this.opts.onSourceEnded(); };
     sysTrack.addEventListener('ended', this.endedHandler);
 
@@ -162,7 +166,7 @@ class SystemAudioCapture {
       await audioCtx.audioWorklet.addModule('/recorder-audio-worklet.js');
       if (gen !== this.gen) return; // stop() already closed the context and tracks
       const micSource = audioCtx.createMediaStreamSource(this.micStream);
-      const systemSource = audioCtx.createMediaStreamSource(this.systemStream);
+      const systemSource = this.systemStream ? audioCtx.createMediaStreamSource(this.systemStream) : micSource;
       const merger = audioCtx.createChannelMerger(2);
       micSource.connect(merger, 0, 0);
       systemSource.connect(merger, 0, 1);
@@ -212,6 +216,8 @@ class SystemAudioCapture {
       this.systemStream = null;
     }
     if (this.micStream) {
+      const t = this.micStream.getAudioTracks()[0];
+      if (t && this.endedHandler) t.removeEventListener('ended', this.endedHandler);
       this.micStream.getTracks().forEach(tr => tr.stop());
       this.micStream = null;
     }

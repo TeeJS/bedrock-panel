@@ -2448,7 +2448,7 @@ async function meetingActionInner(platform, action) {
 // Settings live under config.settings.meeting (global, like config.settings.monitor) so auto-record
 // works regardless of which app the panel is showing — the meeting page's per-grid options only
 // exist while it's the active app, which is useless for background recording.
-const MEETING_DEFAULTS = { folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: process.platform === 'darwin' ? 'local' : 'server', analysisAi: 'claude', micDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' };
+const MEETING_DEFAULTS = { folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: process.platform === 'darwin' ? 'local' : 'server', analysisAi: 'claude', micDevice: '', roomMicDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' };
 function meetingSettings() { return Object.assign({}, MEETING_DEFAULTS, (config.settings || {}).meeting || {}); }
 // ---- Software-wide audio defaults (Settings > General > Audio) ----
 // One default mic + speaker for the whole app, stored as device LABELS ('' = OS system default) --
@@ -2891,8 +2891,8 @@ async function onSlideRequest(cmd, arg) {
 // Panel remote for the recorder (start/stop/state/setMic), reached over HTTP via sysserver.
 function onMeetingRecordRequest(cmd, arg) {
   if (!meetingRecorder) return { ok: false, error: 'recorder unavailable' };
-  if (cmd === 'start') {
-    const state = meetingRecorder.start('manual');
+  if (cmd === 'start' || cmd === 'room') {
+    const state = cmd === 'room' ? meetingRecorder.start('in-room', null, true) : meetingRecorder.start('manual');
     // A start refused outright (recording folder unreachable) is reported to the page as an error.
     return (!state.recording && state.error) ? { ok: false, error: state.error, state } : { ok: true, state };
   }
@@ -4076,6 +4076,7 @@ function trayMenu() {
     { label: 'Bedrock Panel v' + app.getVersion(), enabled: false },
     ...(appUpdater ? appUpdater.trayItems() : []),
     { type: 'separator' },
+    ...roomTrayItems(),
     { label: 'Open editor', click: () => openConfigWindow() },
     { label: micState ? 'Mic: on — click to disable' : 'Mic: off — click to enable', click: () => toggleMic() },
     { label: ringOn ? 'Knob ring: on — click to turn off' : 'Knob ring: off — click to turn on', click: () => toggleKnobRing() },
@@ -4104,6 +4105,27 @@ function trayMenu() {
     { label: 'Quit', click: () => { if (!confirmQuitIfBusy()) return; try { dev.stop(); } catch (e) {} app.quit(); } },
   );
   return Menu.buildFromTemplate(items);
+}
+// A laptop left alone on a meeting-room table must not go to sleep mid-recording. Keeping the display on
+// is what holds off Modern Standby on battery.
+let roomBlockerId = -1;
+function keepAwakeForRoom(on) {
+  try {
+    if (on && roomBlockerId === -1) roomBlockerId = powerSaveBlocker.start('prevent-display-sleep');
+    else if (!on && roomBlockerId !== -1) { powerSaveBlocker.stop(roomBlockerId); roomBlockerId = -1; }
+  } catch (e) {}
+}
+// The panel stays at the desk, so in-room recording is also started and stopped from the tray.
+function roomTrayItems() {
+  if (!meetingRecorder) return [];
+  const st = meetingRecorder.getState();
+  const items = [];
+  if (st.recording) items.push({ label: st.inRoom ? 'Stop recording the room' : 'Stop recording', click: () => meetingRecorder.stop('manual') });
+  if (!st.inRoom) items.push({ label: st.recording ? 'Switch to recording the room' : 'Record in room', click: () => {
+    const r = onMeetingRecordRequest('room');
+    if (!r.ok) notifyUser('Room recording failed', r.error);
+  } });
+  return [...items, { type: 'separator' }];
 }
 function refreshTray() { if (tray) tray.setContextMenu(trayMenu()); }
 // Quit guard: a recording or transcription in flight needs an explicit OK before the app closes. Once
@@ -4393,7 +4415,7 @@ app.whenReady().then(async () => {
         },
         resolveSettings: () => {
           const m = meetingSettings();
-          return { meetingFolder: m.folder, micDevice: effMicLabel(m.micDevice), echoGate: !!m.echoGate, silenceStopMin: m.silenceStopMin, autoRecord: !!m.autoRecord,
+          return { meetingFolder: m.folder, micDevice: effMicLabel(m.micDevice), roomMicDevice: m.roomMicDevice, echoGate: !!m.echoGate, silenceStopMin: m.silenceStopMin, autoRecord: !!m.autoRecord,
             recordApps: m.recordApps || MEETING_DEFAULTS.recordApps, remoteWarnMin: m.remoteWarnMin };
         },
         callAudio: createCallAudio({
@@ -4405,6 +4427,11 @@ app.whenReady().then(async () => {
           log: msg => console.log('[meeting] ' + msg),
         }),
         onRemoteMissing: () => notifyUser('The other people are missing from this recording', 'Only your voice was recorded. The meeting notes will say so.'),
+        onRoomRecording: (event, detail) => {
+          if (event === 'started') notifyUser('Recording the room', 'Using ' + detail + '. Keep the laptop open.');
+          else if (event === 'stopped') notifyUser('Room recording stopped', detail === 'silence' ? 'Nothing was heard for a while.' : 'The microphone stopped.');
+          else notifyUser('Room recording failed', detail);
+        },
         defaultFolder: defaultMeetingFolder,
         onState: (() => {   // fires on every state change; fetch calendar info on the idle->recording edge
           let wasRecording = false;
@@ -4417,6 +4444,8 @@ app.whenReady().then(async () => {
             if (meetingHighlights) { try { meetingHighlights.onRecordingState(st); } catch (e) {} }
             if (presenceService) { try { presenceService.setRecording(!!st.recording); } catch (e) {} }
             wasRecording = !!st.recording;
+            keepAwakeForRoom(!!st.inRoom);
+            refreshTray();
           };
         })(),
         onRecordingComplete: name => {
@@ -4440,6 +4469,7 @@ app.whenReady().then(async () => {
         log: msg => console.log('[meeting] ' + msg),
       });
       meetingRecorder.ensureWindow();   // arm the hidden window so a call can start recording instantly
+      refreshTray();
       // Built BEFORE the monitor starts, so the very first call transition has somewhere to go.
       // Guarded on its own: a broken light or an unreachable broker must never cost us the recorder.
       try {
