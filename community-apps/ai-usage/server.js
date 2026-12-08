@@ -486,7 +486,8 @@ function parseClaudeUsage(j, plan) {
 // never touches the Claude login or refreshes a token, so it can't race the publishers.
 const HA_ACCOUNTS = [['personal', 'Personal'], ['work', 'Work']];
 const HA_STALE_SEC = 900;
-let haClaudeCache = { at: 0, data: null };
+let haClaudeCache = { nextAt: 0, accounts: null };
+let haInFlight = null;
 function haTemplate() {
   const parts = HA_ACCOUNTS.map(([k]) => "'" + k + "': {"
     + "'f': states('input_number.claude_" + k + "_5h_usage'),"
@@ -496,37 +497,54 @@ function haTemplate() {
     + "'u': state_attr('input_datetime.claude_" + k + "_updated','timestamp')}");
   return '{{ {' + parts.join(',') + '} | tojson }}';
 }
-async function haClaudeLimits(options) {
-  const now = Date.now();
-  if (haClaudeCache.data && now - haClaudeCache.at < 30000) return haClaudeCache.data;
-  const base = String(options.haUrl).trim().replace(/\/+$/, '');
-  let res;
+async function fetchHaTemplate(base, token) {
+  const started = Date.now();
   try {
-    res = await fetch(base + '/api/template', {
+    const res = await fetch(base + '/api/template', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + String(options.haToken).trim(), 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify({ template: haTemplate() }),
       signal: AbortSignal.timeout(8000),
     });
-  } catch (e) { return haClaudeCache.data || { limitError: 'Home Assistant unreachable' }; }
-  if (res.status === 401) return { limitError: 'Home Assistant token rejected' };
-  if (!res.ok) return haClaudeCache.data || { limitError: 'Home Assistant HTTP ' + res.status };
-  let j; try { j = JSON.parse(await res.text()); } catch (e) { return { limitError: 'Home Assistant: bad response' }; }
-  const accounts = HA_ACCOUNTS.map(([k, label]) => {
-    const a = j[k] || {};
-    const upd = toEpoch(a.u);
+    return { json: res.ok ? await res.json() : null };
+  } catch (e) {
+    // A cold log scan blocks this process for many seconds, so the timeout can fire on a healthy HA.
+    return { json: null, blocked: Date.now() - started > 9000 };
+  }
+}
+async function refreshHaAccounts(base, token) {
+  let r = await fetchHaTemplate(base, token);
+  if (r.blocked) r = await fetchHaTemplate(base, token);
+  const j = r.json;
+  if (!j) { haClaudeCache.nextAt = Date.now() + 60000; return; }   // keep the last accounts, retry in a minute
+  const accounts = HA_ACCOUNTS.filter(([k]) => j[k] && toEpoch(j[k].u)).map(([k, label]) => {
+    const a = j[k];
     return {
-      key: k, label,
+      key: k, label, updatedAt: toEpoch(a.u),
       limit: { fiveHourPct: pctOf(a.f), fiveHourResetsAt: toEpoch(a.fr), weeklyPct: pctOf(a.w), weeklyResetsAt: toEpoch(a.wr) },
-      updatedAt: upd, stale: !upd || (now / 1000 - upd) > HA_STALE_SEC,
     };
   });
-  const data = { accounts };
-  haClaudeCache = { at: now, data };
-  return data;
+  haClaudeCache = { nextAt: Date.now() + (accounts.length ? 25000 : 300000), accounts: accounts.length ? accounts : null };
 }
-async function claudeLimits(options) {
-  if (String(options.haUrl || '').trim() && String(options.haToken || '').trim()) return haClaudeLimits(options);
+// Uses the panel's shared Home Assistant connection (Settings → Auth). Returns null when HA is off
+// or has none of the claude_* helpers, so the caller falls back to this PC's own Claude sign-in.
+// Once accounts have been seen, an HA outage keeps showing them (they turn stale by age) instead.
+async function haClaudeLimits(host) {
+  const ha = host && typeof host.getHaAuth === 'function' ? host.getHaAuth() : null;
+  const base = ha && ha.useHa ? String(ha.url || '').trim().replace(/\/+$/, '') : '';
+  const token = ha ? String(ha.token || '').trim() : '';
+  if (!base || !token) { haClaudeCache = { nextAt: 0, accounts: null }; return null; }
+  if (!haInFlight && Date.now() >= haClaudeCache.nextAt) {
+    haInFlight = refreshHaAccounts(base, token).finally(() => { haInFlight = null; });
+  }
+  if (haInFlight) await haInFlight;
+  const now = Date.now();
+  if (!haClaudeCache.accounts) return null;
+  return { accounts: haClaudeCache.accounts.map(a => ({ ...a, stale: now / 1000 - a.updatedAt > HA_STALE_SEC })) };
+}
+async function claudeLimits(options, host) {
+  const shared = await haClaudeLimits(host);
+  if (shared) return shared;
   const file = path.join(homeSub('.claude', options.claudePath), '.credentials.json');
   const now = Date.now();
   if (now - claudeUsageCache.at < CLAUDE_MIN_INTERVAL && (claudeUsageCache.data || claudeUsageCache.error)) {
@@ -626,7 +644,7 @@ async function handle(action, context) {
       const summary = claudeSummary(s.days, period);
       let extra = {};
       if (String(options.claudeLimits) !== 'false') {
-        try { extra = await claudeLimits(options); } catch (e) { extra = { limitError: String(e && e.message || e) }; }
+        try { extra = await claudeLimits(options, context && context.host); } catch (e) { extra = { limitError: String(e && e.message || e) }; }
       }
       return { ok: true, period, sessions: s.sessions, files: s.files, ...summary, ...extra, dir: fs.existsSync(dir) };
     }

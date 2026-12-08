@@ -125,7 +125,7 @@ button:focus:not(:focus-visible) { outline: none; }
 
 /* ── Big secondary stats ─────────────────────────────────── */
 .subrow { display: flex; gap: 14px; flex: none; margin-top: 12px; }
-.bigstat { flex: 1; min-width: 0; background: var(--surface-raised); border-radius: 12px; padding: 11px 15px; }
+.bigstat { flex: 1 1 auto; min-width: 0; background: var(--surface-raised); border-radius: 12px; padding: 11px 15px; }
 .bigstat .v { font-size: 28px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bigstat .l { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .foot { font-size: 14px; color: var(--faint); margin-top: 10px; text-align: center; }
@@ -140,5 +140,11 @@ button:focus:not(:focus-visible) { outline: none; }
 .scan { display: inline-block; width: 18px; height: 18px; border: 3px solid var(--track); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.acct { font-size: 15px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
-.acct .stale { color: var(--warning); }
+/* ── Claude accounts from Home Assistant, side by side ───── */
+.accts { flex: 1; min-height: 0; display: flex; gap: 18px; margin-top: 8px; }
+.acct { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.acct + .acct { border-left: 1px solid var(--line); padding-left: 18px; }
+.aname { font-size: 20px; font-weight: 700; text-align: center; white-space: nowrap; }
+.aname .stale { color: var(--warning); font-weight: 600; font-size: 17px; }
+.acct .gauge { gap: 4px; }
+.accts + .foot { font-size: 17px; margin-top: 6px; }

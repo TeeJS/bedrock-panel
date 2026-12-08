@@ -1,6 +1,6 @@
 'use strict';
 
-const RUNNING_VERSION = '1.1.0';
+const RUNNING_VERSION = '1.1.1';
 const params = new URLSearchParams(location.search);
 const refreshSeconds = Math.max(15, Math.min(300, parseInt(params.get('refreshSeconds'), 10) || 30));
 const PERIODS = ['today', '7d', '30d', 'all'];
@@ -72,9 +72,18 @@ function errState(msg) { return '<div class="state err"><h3>Error</h3><p>' + esc
 function claudeCard(d) {
   if (!d.ok) return card(ACCENT.claude, head('Claude', 'Code &middot; Cowork', '') + errState(d.error));
   if (d.accounts) {
-    const g = d.accounts.map(ac => '<div class="acct">' + esc(ac.label) + (ac.stale ? ' <span class="stale">&middot; stale' + (ac.updatedAt ? ' ' + ago(Date.now() - ac.updatedAt * 1000) : '') + '</span>' : '') + '</div>'
-      + '<div class="gauges">' + ring('5-hour', ac.limit.fiveHourPct, ac.limit.fiveHourResetsAt) + ring('Weekly', ac.limit.weeklyPct, ac.limit.weeklyResetsAt) + '</div>').join('');
-    return card(ACCENT.claude, head('Claude', 'Personal &middot; Work', '', 'good') + g);
+    // Past its reset time the window is over; a new one only starts with the next message.
+    const acctRing = (label, pct, at) => {
+      const over = at && at * 1000 <= Date.now();
+      return ring(label, over ? 0 : pct, over ? null : at, { big: true, resetText: over ? 'not in use' : '' });
+    };
+    const g = '<div class="accts">' + d.accounts.map(ac => '<div class="acct"><div class="aname">' + esc(ac.label)
+      + (ac.stale ? ' <span class="stale">&middot; last update ' + ago(Date.now() - ac.updatedAt * 1000) + '</span>' : '') + '</div>'
+      + '<div class="gauges">' + acctRing('5-hour', ac.limit.fiveHourPct, ac.limit.fiveHourResetsAt)
+      + acctRing('Weekly', ac.limit.weeklyPct, ac.limit.weeklyResetsAt) + '</div></div>').join('') + '</div>';
+    return card(ACCENT.claude, head('Claude', 'Code &middot; Cowork', '') + g
+      + '<div class="foot">This PC, ' + PERIOD_LABEL[period] + ': ' + intc(d.msgs) + ' messages &middot; '
+      + num(d.inp + d.out + d.cacheRead + d.cacheWrite) + ' tokens &middot; ' + intc(d.sessions) + ' sessions</div>');
   }
   if (d.limit) {
     const g = '<div class="gauges">'
@@ -183,13 +192,14 @@ async function refreshAll() {
   if (requestId !== refreshRequestId) return;
   const cards = [];
   // Show a service only when it has real data (or errored) — never an empty/placeholder panel.
-  if (c.ok ? (c.files > 0 || c.limit) : true) cards.push(claudeCard(c));
+  if (c.ok ? (c.files > 0 || c.limit || c.accounts) : true) cards.push(claudeCard(c));
   if (x.ok ? (x.files > 0 || x.limit) : true) cards.push(codexCard(x));
   if (p.configured) cards.push(copilotCard(p));       // hidden entirely when GitHub isn't set up
   if (!cards.length) {
     cards.push(card('#7f8c8b', '<div class="state"><h3>No AI usage found</h3><p>No Claude&nbsp;Code or Codex logs on this machine yet, and Copilot isn&rsquo;t connected.</p></div>'));
   }
-  grid.style.gridTemplateColumns = 'repeat(' + cards.length + ', 1fr)';
+  // Two accounts need a wider Claude card (it is always first when shown).
+  grid.style.gridTemplateColumns = (c.accounts && c.accounts.length > 1 ? '1.4fr ' : '1fr ') + '1fr '.repeat(cards.length - 1);
   grid.innerHTML = cards.join('');
   stampUpdated();
 }
