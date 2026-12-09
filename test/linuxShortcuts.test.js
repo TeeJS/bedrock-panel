@@ -13,6 +13,8 @@ test('Electron accelerators become portal triggers', () => {
   assert.equal(toPortalTrigger('Super+Space'), 'SUPER+Space', 'named keys keep their spelling');
   assert.equal(toPortalTrigger('F5'), 'F5', 'no modifier is still a trigger');
   assert.equal(toPortalTrigger('Ctrl+Ctrl+A'), 'CTRL+a', 'a repeated modifier collapses');
+  assert.equal(toPortalTrigger('Ctrl+`'), 'CTRL+grave', 'punctuation uses XKB names');
+  assert.equal(toPortalTrigger('Ctrl+Shift+~'), 'CTRL+SHIFT+asciitilde');
   assert.equal(toPortalTrigger('Ctrl+Alt'), null, 'modifiers alone are not a shortcut');
   assert.equal(toPortalTrigger(''), null);
   assert.equal(toPortalTrigger(null), null);
