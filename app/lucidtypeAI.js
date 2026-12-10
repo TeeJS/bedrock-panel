@@ -116,8 +116,9 @@ function createLucidAI(deps) {
   function runClaude(sys, text, timeoutMs) {
     const exe = (d.findClaudeExe || require('./claudevoice-session').findClaudeExe)();
     if (!exe) return Promise.reject(new Error('Claude CLI not found on PATH'));
-    const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
-    if (sys) args.push('--system-prompt', sys);
+    // Without instructions Claude just chats about the text, so an empty prompt is a caller bug.
+    if (!sys) return Promise.reject(new Error('no cleanup/rewrite prompt'));
+    const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', sys];
     // getClaudeEnv() carries the optional Auth-tab token (CLAUDE_CODE_OAUTH_TOKEN) when one is set.
     return runProc(exe, args, text, false, timeoutMs, getClaudeEnv()).then(r => r.stdout);
   }
