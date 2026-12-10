@@ -29,6 +29,11 @@ function helperScript(dir = __dirname) {
   return path.join(dir, 'linux', 'portal-shortcuts.py').replace('app.asar', 'app.asar.unpacked');
 }
 
+const XKB_NAMES = {
+  '`': 'grave', '~': 'asciitilde', '-': 'minus', '=': 'equal', '[': 'bracketleft', ']': 'bracketright',
+  '\\': 'backslash', ';': 'semicolon', "'": 'apostrophe', ',': 'comma', '.': 'period', '/': 'slash',
+};
+
 /**
  * Electron accelerator -> the portal's trigger syntax, or null when it cannot be expressed.
  * "Ctrl+Alt+S" -> "CTRL+ALT+s". The portal wants modifiers upper-cased and the key as an XKB name.
@@ -47,8 +52,9 @@ function toPortalTrigger(accelerator) {
     key = p;
   }
   if (!key) return null;
-  // Single characters go through lower-cased; named keys (F5, Space) keep their spelling.
-  const xkb = key.length === 1 ? key.toLowerCase() : key;
+  // Punctuation needs its XKB keysym name ("`" -> grave); the portal rejects the literal character.
+  // Other single characters go through lower-cased; named keys (F5, Space) keep their spelling.
+  const xkb = XKB_NAMES[key] || (key.length === 1 ? key.toLowerCase() : key);
   return mods.concat(xkb).join('+');
 }
 
