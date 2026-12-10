@@ -47,6 +47,7 @@ const TEXT = Object.freeze({
   whenYouStop: 'When you stop',
   style: 'Style',
   resetBar: 'Reset recording bar position',
+  handsfreeHint: 'Press the dictation hotkey to start and again to stop. The text is pasted at your cursor. The recording bar\'s X cancels.',
   resetNoticeTitle: 'Bedrock Panel',
   resetNotice: 'The recording bar will open at the bottom centre of the screen.',
   working: 'Working…',

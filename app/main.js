@@ -5698,7 +5698,7 @@ app.whenReady().then(async () => {
   // The editor's hands-free dropdowns read their labels from lucidtypeModes.js (one source of names).
   ipcMain.handle('getLucidModes', (e) => {
     if (!isFrom(e, configWin)) return null;
-    return JSON.parse(JSON.stringify({ MODES: LTM.MODES, FINISHES: LTM.FINISHES, STYLES: LTM.STYLES, DEFAULTS: LTM.DEFAULTS, TEXT: LTM.TEXT }));
+    return JSON.parse(JSON.stringify({ KEYS: LTM.KEYS, MODES: LTM.MODES, FINISHES: LTM.FINISHES, STYLES: LTM.STYLES, DEFAULTS: LTM.DEFAULTS, TEXT: LTM.TEXT }));
   });
   ipcMain.handle('getMacPermissions', (e) => { if (!isFrom(e, configWin)) return null; return macPermissions.status(); });
   ipcMain.handle('requestMacPermission', (e, kind) => { if (!isFrom(e, configWin)) return { ok: false, reason: 'unauthorized' }; return macPermissions.request(String(kind || '')); });
