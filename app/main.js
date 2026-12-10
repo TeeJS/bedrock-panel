@@ -2553,11 +2553,13 @@ function onDictationHotkey() {
 // Paste at the cursor of whatever app is in front. The text always lands on the clipboard first, so
 // when the keystroke can't be sent (no Accessibility on the Mac, no /dev/uinput on Linux) the user can
 // still paste it themselves, and the bar says why (#paste never silent).
-function pasteAtCursor(text) {
+// isCurrent (optional) is checked right before the keystroke: hands-free's X can land in the 30 ms gap.
+function pasteAtCursor(text, isCurrent) {
   const ready = (mediaKeys && typeof mediaKeys.pasteReadiness === 'function') ? mediaKeys.pasteReadiness() : { ok: true };
   return clipboardWrite(text).then(() => {
     if (!ready || !ready.ok) return { ok: false, reason: (ready && ready.reason) || 'unavailable' };
     return new Promise(res => setTimeout(() => {
+      if (typeof isCurrent === 'function' && !isCurrent()) return res({ ok: false, reason: 'cancelled' });
       let sent;
       try { sent = mediaKeys.pasteShortcut(); } catch (e) { console.log('[lucidtype] paste keystroke error: ' + e.message); sent = false; }
       res(sent === false ? { ok: false, reason: 'error' } : { ok: true });

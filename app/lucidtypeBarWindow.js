@@ -133,6 +133,7 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
   }
 
   function setState(state) {
+    if (!loaded && waitShow) { waitShow = state; return; }   // still loading: show the latest state, not the first
     if (win && !win.isDestroyed() && open && loaded) {
       try { win.webContents.send('lucid-bar-state', state); } catch (e) {}
     }
@@ -146,6 +147,7 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
 
   function hide() {
     stopDrag(false);
+    waitShow = null;          // a hide before the page loaded must not reopen the bar on load
     if (win && !win.isDestroyed() && open) { try { win.hide(); } catch (e) {} }
     open = false;
   }
