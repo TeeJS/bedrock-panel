@@ -102,6 +102,7 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
     win.on('closed', () => {
       stopDrag(false);
       win = null; open = false; loaded = false; waitShow = null;
+      noActivated = false;    // a recreated window needs the darwin no-activate call again
     });
     win.loadURL(url);
     return win;
@@ -197,7 +198,9 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
       case 'drag-end': stopDrag(true); return;
       case 'size': {
         if (!win || win.isDestroyed() || !open) return;
-        const wa = display().workArea;
+        // Clamp to the bar's own screen, not the pointer's: after a drag the bar may
+        // sit on another display, where the pointer (and activeDisplay) is elsewhere.
+        const wa = screen.getDisplayMatching(win.getBounds()).workArea;
         const [ow, oh] = win.getSize();
         const nw = clampInt(Math.max(BAR.MIN_WIDTH, a.width || 0), 1, wa.width);
         const nh = clampInt(a.height || 0, 1, wa.height);
