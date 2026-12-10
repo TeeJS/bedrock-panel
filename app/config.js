@@ -18,6 +18,10 @@
   const snapConfig = o => JSON.parse(JSON.stringify(o));
   let gi = 0, ti = -1, selEnd = -1, dragFrom = -1, dirty = false, appDefs = [], view = 'pages', ledState = null, settingsTab = 'software', dashTab = 'page';
   let voiceModes = null;   // { claude:[{id,label}], codex:[...], copilot:[...], owui:[], api:[] } — lazy-loaded for the Routines tab's Mode picker
+  // Hands-free dictation labels/keys/texts from main's lucidtypeModes.js (the one source of names), lazy-loaded
+  // the first time the LucidType page is shown. lucidModeTouched: the Dictation mode dropdown was changed in
+  // this editor session, so the save sends lucidModeTouched and main keeps our mode instead of the live one.
+  let lucidModes = null, lucidModeTouched = false;
   let selRoutineId = null, routineQuery = '';   // Routines tab master-detail: selection tracked by stable id, plus the search box text
   // Left sidebar tab (Pages vs Groups vs Panes list) + which group/pane is being edited.
   let leftTab = 'pages', groupIndex = -1, paneIndex = -1, paneSlotDragFrom = -1, paneSlotDragCol = '';
@@ -1784,14 +1788,31 @@
       revealInvalid(b);
       return false;
     }
+    // Hands-free polished set to the Custom style needs a custom prompt, or every recording would fail its AI
+    // step (#4). The text comes from lucidtypeModes.js; load it here if the LucidType page was never opened.
+    const ltPage = (config.grids || []).find(x => x && x.kind === 'app' && x.app === 'lucidtype');
+    if (ltPage && configApi.getLucidModes) {
+      if (!lucidModes) { try { const m = await configApi.getLucidModes(); if (m && m.KEYS) lucidModes = m; } catch (e) {} }
+      if (lucidModes) {
+        const K = lucidModes.KEYS, o = ltPage.options || {};
+        if (o[K.mode] === 'polished' && o[K.finish] === 'style' && o[K.style] === 'custom' && !String(o.rewriteCustomPrompt || '').trim()) {
+          setState(lucidModes.TEXT.customNeedsPrompt, 'dirty');
+          document.getElementById('saveBtn').disabled = false;
+          return false;
+        }
+      }
+    }
     document.getElementById('saveBtn').disabled = true;
     setState('Saving…');
     // The meeting folders as last saved, to offer moving their files once the change is on disk.
     const meFields = c => { const m = ((c || {}).settings || {}).meeting || {}; return { unprocessed: m.folder || '', transcribed: m.transcribedFolder || '', processed: m.processedFolder || '' }; };
     const meBefore = meFields(baseConfig);
     try {
-      const result = await configApi.saveConfig(config);
+      // lucidModeTouched tells main to keep this editor's Dictation mode; otherwise main keeps the live one,
+      // which the tray may have changed while the editor was open (#26). main strips the flag before saving.
+      const result = await configApi.saveConfig(lucidModeTouched ? Object.assign({}, config, { lucidModeTouched: true }) : config);
       if (!(result && result.ok)) throw new Error(result && result.error || 'secure persistence failed');
+      lucidModeTouched = false;
       baseConfig = snapConfig(config);   // on-disk now matches the editor — new merge base
       dirty = false;
       setState('All changes saved ✓', 'saved');
@@ -2862,6 +2883,25 @@
           <button id="cvEditPrompt" type="button">Edit prompt file</button></div>
         <details class="hint"><summary>Your own instructions for panel sessions (claude-panel-prompt.md, opens in your default editor).</summary> Appended to the built-in voice prompt; text inside &lt;!-- comment markers --&gt; is ignored. Applies from the next session start. Never affects terminal Claude Code.</details>` : '') + `
       </div>`;
+    // Hands-free dictation rows (contract: docs/handsfree-dictation-contract.md, "Editor + tray"). Every label,
+    // key and default comes from lucidModes (main's lucidtypeModes.js), so nothing here is retyped. Until that
+    // has loaded the rows are simply absent; the load re-renders the page.
+    const lucidModesHtml = () => {
+      if (!lucidModes) return '';
+      const { KEYS, MODES, FINISHES, STYLES, DEFAULTS, TEXT } = lucidModes;
+      const mode = optVal(g, KEYS.mode, DEFAULTS[KEYS.mode]);
+      const finish = optVal(g, KEYS.finish, DEFAULTS[KEYS.finish]);
+      const style = optVal(g, KEYS.style, DEFAULTS[KEYS.style]);
+      const opts = (list, cur) => list.map(o => `<option value="${esc(o.value)}" ${o.value === cur ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+      return `
+        <div class="row"><label style="width:auto">${esc(TEXT.modeMenu)}</label>
+          <select id="ltDictMode" style="width:230px">${opts(MODES, mode)}</select></div>
+        <div class="row" id="ltFinishRow" style="display:${mode === 'polished' ? '' : 'none'}"><label style="width:auto">${esc(TEXT.whenYouStop)}</label>
+          <select id="ltFinish" style="width:230px">${opts(FINISHES, finish)}</select></div>
+        <div class="row" id="ltStyleRow" style="display:${mode === 'polished' && finish === 'style' ? '' : 'none'}"><label style="width:auto">${esc(TEXT.style)}</label>
+          <select id="ltHfStyle" style="width:230px">${opts(STYLES, style)}</select></div>
+        <p class="hint" id="ltHfHint" style="display:${mode === 'page' ? 'none' : ''}">${esc(TEXT.handsfreeHint)}</p>`;
+    };
     const lucidTypeBox = `<div style="margin-top:10px">
         <p class="hint">The mic used for dictation is the app-wide default from <b>Settings → General → Audio</b>. To use a different mic for just this page, turn on <b>Override default audio sources</b> under <b>Advanced settings</b> below.</p>
         <p class="sectitle formsec" style="margin-top:16px">Dictation</p>
@@ -2872,7 +2912,7 @@
 
         <p class="sectitle formsec" style="margin-top:16px">Hotkeys</p>
         <div class="row"><label style="width:auto">Start / stop dictation</label>
-          ${hotkeyFieldHtml('ltDictKey', optVal(g, 'dictationHotkey', ''))}</div>
+          ${hotkeyFieldHtml('ltDictKey', optVal(g, 'dictationHotkey', ''))}</div>${lucidModesHtml()}
         <div class="row"><label style="width:auto">When starting a new dictation</label>
           <select id="ltStartMode" style="width:230px">
             <option value="clear" ${optVal(g, 'startMode', 'clear') === 'append' ? '' : 'selected'}>Clears the box and starts fresh</option>
@@ -3206,6 +3246,23 @@
       document.getElementById('ltPause').onchange = e => { const v = Math.max(400, Math.min(2500, parseInt(e.target.value, 10) || 400)); e.target.value = v; setOpt('silenceMs', v); };
       document.getElementById('ltStartMode').onchange = e => setOpt('startMode', e.target.value);
       document.getElementById('ltApplyStops').onchange = e => setOpt('applyStopsRecording', e.target.checked);
+      // Hands-free dictation: load the labels once, then re-render so the rows appear.
+      if (!lucidModes && configApi.getLucidModes) {
+        configApi.getLucidModes().then(m => { if (m && m.KEYS) { lucidModes = m; render(); } }).catch(() => {});
+      }
+      if (lucidModes && document.getElementById('ltDictMode')) {
+        const K = lucidModes.KEYS;
+        // Show only the rows that apply: When you stop for polished, Style when that is Style.
+        const showHf = () => {
+          const mode = document.getElementById('ltDictMode').value, finish = document.getElementById('ltFinish').value;
+          document.getElementById('ltFinishRow').style.display = mode === 'polished' ? '' : 'none';
+          document.getElementById('ltStyleRow').style.display = mode === 'polished' && finish === 'style' ? '' : 'none';
+          document.getElementById('ltHfHint').style.display = mode === 'page' ? 'none' : '';
+        };
+        document.getElementById('ltDictMode').onchange = e => { lucidModeTouched = true; setOpt(K.mode, e.target.value); showHf(); };
+        document.getElementById('ltFinish').onchange = e => { setOpt(K.finish, e.target.value); showHf(); };
+        document.getElementById('ltHfStyle').onchange = e => setOpt(K.style, e.target.value);
+      }
       // AI backend + endpoint/model reveals
       const ltAiBackend = document.getElementById('ltAiBackend');
       ltAiBackend.value = optVal(g, 'aiBackend', 'claude');
