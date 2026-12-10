@@ -17,12 +17,13 @@ function rig(over) {
     cancelSession() { calls.cancelled = (calls.cancelled || 0) + 1; },
   };
   const aiQ = [];
+  let pasteImpl = null;
   const hf = createHandsfree({
     settings: () => ({ mode: o.mode, finish: o.finish, style: o.style, customAvailable: o.customAvailable }),
     endpoints: () => o.stt ? { sttHost: 'h', sttPort: 1 } : {},
     capture,
     transform: req => { calls.transforms.push(req); return new Promise((res, rej) => aiQ.push({ res, rej })); },
-    paste: async (t, isCurrent) => { calls.pasted.push(t); calls.isCurrent = isCurrent; return o.paste || { ok: true }; },
+    paste: (t, isCurrent) => { calls.pasted.push(t); return pasteImpl ? pasteImpl(t, isCurrent) : Promise.resolve(o.paste || { ok: true }); },
     bar: { show: s => { calls.shown++; calls.bar.push(s); }, setState: s => calls.bar.push(s), setLevel: v => calls.levels.push(v), hide: () => calls.hidden++ },
     look: () => ({ accent: '#0af', dark: true }),
     onActive: on => calls.active.push(on),
@@ -30,7 +31,7 @@ function rig(over) {
     clearTimeout: () => {},
   });
   const tick = () => new Promise(r => setImmediate(r));
-  return { hf, calls, timers, capture, aiQ, cb: () => cb, finishStop: async () => { stopResolve(); await tick(); await tick(); }, tick, last: () => calls.bar[calls.bar.length - 1] };
+  return { setPaste: f => { pasteImpl = f; }, hf, calls, timers, capture, aiQ, cb: () => cb, finishStop: async () => { stopResolve(); await tick(); await tick(); }, tick, last: () => calls.bar[calls.bar.length - 1] };
 }
 
 test('raw: press, speak, press -> one paste of the text in order, bar closes', async () => {
@@ -195,15 +196,49 @@ test('messages are cut to 90 characters', () => {
   assert.strictEqual(s.length, M.LIMITS.MSG_MAX);
 });
 
-test('the paste gets a validity check that X turns false (X in the paste-timer gap pastes nothing)', async () => {
+test('X in the paste-timer gap: no paste keystroke, controller idle', async () => {
+  // The fake paste behaves like main.js pasteAtCursor: clipboard now, keystroke after a timer,
+  // and the keystroke only if isCurrent() still holds when the timer fires.
+  let fire = null; const shortcuts = [];
   const r = rig();
   r.hf.toggle();
   r.cb().onText('hello');
   r.hf.toggle();
+  r.setPaste((t, isCurrent) => new Promise(res => { fire = () => { if (isCurrent()) { shortcuts.push(t); res({ ok: true }); } else res({ ok: false, reason: 'cancelled' }); }; }));
   await r.finishStop();
-  assert.deepStrictEqual(r.calls.pasted, ['hello']);
-  assert.strictEqual(typeof r.calls.isCurrent, 'function');
-  assert.strictEqual(r.calls.isCurrent(), true);
-  r.hf.toggle();   // a new session moves gen on, as X does
-  assert.strictEqual(r.calls.isCurrent(), false);
+  assert.strictEqual(typeof fire, 'function', 'paste is pending in the timer gap');
+  r.hf.onBarAction({ type: 'cancel' });
+  fire(); await r.tick();
+  assert.deepStrictEqual(shortcuts, []);
+  assert.strictEqual(r.hf.phase(), 'idle');
+});
+
+test('main.js pasteAtCursor + controller: X in the 30 ms gap sends no keystroke', async () => {
+  // Runs the REAL pasteAtCursor from main.js (main.js itself needs Electron, so its declaration is
+  // loaded into a VM with fake clipboard/keys/timer) behind the real controller.
+  const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'main.js'), 'utf8');
+  const start = src.indexOf('function pasteAtCursor(');
+  const end = src.indexOf('\n}', start);
+  assert.ok(start > 0 && end > start, 'pasteAtCursor found in main.js');
+  let timerFn = null; const keys = [];
+  const ctx = {
+    mediaKeys: { pasteReadiness: () => ({ ok: true }), pasteShortcut: () => { keys.push(1); return true; } },
+    clipboardWrite: () => Promise.resolve(),
+    setTimeout: fn => { timerFn = fn; return 1; },
+    console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src.slice(start, end + 2) + '\nthis.pasteAtCursor = pasteAtCursor;', ctx);
+  const r = rig();
+  r.setPaste((t, isCurrent) => ctx.pasteAtCursor(t, isCurrent));
+  r.hf.toggle();
+  r.cb().onText('hello');
+  r.hf.toggle();
+  await r.finishStop();
+  assert.strictEqual(typeof timerFn, 'function', 'keystroke timer is pending');
+  r.hf.onBarAction({ type: 'cancel' });
+  timerFn(); await r.tick();
+  assert.deepStrictEqual(keys, []);
+  assert.strictEqual(r.hf.phase(), 'idle');
 });
