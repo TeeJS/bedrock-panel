@@ -272,6 +272,8 @@ const { shouldSweepIconFile, iconsOffline } = require('./iconCache'); // pure: l
 const { createSlideCapture } = require('./slideCapture');       // hidden-window slide capture (getDisplayMedia -> screenshots)
 const { createLucidDictation } = require('./lucidtypeDictation'); // hidden-window LucidType dictation (mic + VAD -> Wyoming STT -> text)
 const lucidWyoming = require('./claudevoice-wyoming');          // Wyoming STT client (transcribe) for dictation
+const LTM = require('./lucidtypeModes');                           // hands-free dictation: the one source of names/labels/limits
+const { createHandsfree } = require('./lucidtypeHandsfree');      // hands-free dictation: one recording -> one paste at the cursor
 const lucidAImod = require('./lucidtypeAI');                    // LucidType cleanup/rewrite AI routing (agents / OWUI / direct endpoint)
 const lucidAI = lucidAImod.createLucidAI({ log: msg => console.log('[lucidtype-ai] ' + msg), getClaudeEnv: () => getClaudeEnv() });
 const { enableLoopbackAudioCapture } = require('./loopback-audio'); // system-audio loopback display-media handler (recorder session only)
@@ -347,6 +349,8 @@ const DEFAULT_SETTINGS = { launchMode: 'editor', micOnLaunch: false, reservedDis
 function panelInputEnabled() { return appSettings().panelInput !== false; }
 const actionDeps = { fs, shell, exec, execFile, spawn, platform: process.platform, log: message => console.log(message) };
 const mediaKeys = createMediaKeys({ log: message => console.log(message), ensureTrusted: macPermissions.supported ? macPermissions.ensureTrusted : null,
+  // Hands-free paste readiness: a NON-prompting Accessibility check (ensureTrusted prompts).
+  isTrusted: macPermissions.supported ? () => systemPreferences.isTrustedAccessibilityClient(false) : null,
   // Linux only: its virtual pointer reports an absolute position across the whole desktop, so the
   // backend has to be told what "the whole desktop" currently is. Read per move, never cached.
   desktopBounds: () => { try { return linuxPointer.unionBounds(screen.getAllDisplays()); } catch (e) { return null; } } });
@@ -359,6 +363,8 @@ let meetingRecorder = null;   // hidden-window meeting recorder (created once th
 let slideCapture = null;      // hidden-window slide capture controller (created alongside the recorder)
 let meetingHighlights = null; // mid-meeting highlight spans (created alongside the recorder)
 let lucidDictation = null;    // hidden-window LucidType dictation controller (created alongside the recorder)
+let lucidHandsfree = null;    // hands-free dictation controller (recording bar + paste at the cursor)
+let lucidBar = null;          // the recording bar window host (lucidtypeBarWindow.js)
 let lucidApplyFocusProc = '';  // foreground process captured at dictation start, so Apply can restore focus in software mode
 const completedRecordings = new Set();   // basenames whose finalize (header patch) has finished — the only safe time to rename
 const discardedRecordings = new Set();   // basenames deleted at finalize for capturing no audio — late sidecar writes must skip them
@@ -2499,9 +2505,108 @@ const LUCIDTYPE_DEFAULTS = { micDevice: '', notifyColorChange: false, notifyBeep
   // Phase 2 — cleanup/rewrite AI
   aiBackend: 'claude', useEndpoint: false, endpoint: '', endpointKey: '', overrideModel: false, model: '', aiTimeoutMs: 30000,
   cleanupHotkey: '', cleanupPrompt: '', rewriteHotkey: '', rewriteMode: 'professional', rewriteCustomPrompt: '',
-  rewritePromptProfessional: '', rewritePromptConcise: '', rewritePromptConfident: '' };
+  rewritePromptProfessional: '', rewritePromptConcise: '', rewritePromptConfident: '',
+  // Hands-free dictation (docs/handsfree-dictation-contract.md): mode, polished finish, bar position.
+  ...LTM.DEFAULTS };
 function lucidtypeGrid() { return (config.grids || []).find(x => x && x.kind === 'app' && x.app === 'lucidtype') || null; }
 function lucidtypeSettings() { const g = lucidtypeGrid(); return Object.assign({}, LUCIDTYPE_DEFAULTS, (g && g.options) || {}); }
+// ---- Hands-free dictation ----
+// An Editor save replaces the whole config with the editor's copy, which may predate a tray mode
+// change or a drag. The editor never edits barPos, so the live one always wins; the live mode wins
+// unless the editor's own dropdown was changed (it sends lucidModeTouched).
+function mergeLiveLucidOptions(prevCfg, newCfg) {
+  const touched = !!newCfg.lucidModeTouched;
+  delete newCfg.lucidModeTouched;
+  const find = c => ((c && c.grids) || []).find(x => x && x.kind === 'app' && x.app === 'lucidtype');
+  const was = find(prevCfg), now = find(newCfg);
+  if (!was || !now) return;
+  const wo = was.options || {};
+  if (!now.options) now.options = {};
+  if (LTM.KEYS.barPos in wo) now.options[LTM.KEYS.barPos] = wo[LTM.KEYS.barPos];
+  if (!touched && LTM.KEYS.mode in wo) now.options[LTM.KEYS.mode] = wo[LTM.KEYS.mode];
+}
+function lucidMode() { return LTM.validMode(lucidtypeSettings().dictationMode); }
+// The one writer of the hands-free settings (tray mode, drag, Reset). main is single-threaded, so a
+// read-modify-write here can't interleave with another; an Editor save merges these live values (#26).
+function setLucidOption(key, value) {
+  const g = lucidtypeGrid();
+  if (!g) return false;
+  if (!g.options) g.options = {};
+  g.options[key] = value;
+  saveConfig();
+  if (key === LTM.KEYS.mode) refreshTray();
+  return true;
+}
+function lucidHandsfreeSettings() {
+  const s = lucidtypeSettings();
+  return { mode: lucidMode(), finish: LTM.validFinish(s.handsfreeFinish), style: LTM.validStyle(s.handsfreeStyle),
+    customAvailable: !!String(s.rewriteCustomPrompt || '').trim() };
+}
+// The dictation hotkey. A running recording (either kind) is always stopped by the next press, even
+// if the mode was changed meanwhile; otherwise the mode picks which kind starts.
+function onDictationHotkey() {
+  if (lucidHandsfree && lucidHandsfree.isActive()) return lucidHandsfree.toggle();
+  if (lucidDictation && lucidDictation.isDictating()) return toggleLucidDictation();
+  if (LTM.isHandsfree(lucidMode()) && lucidHandsfree) return lucidHandsfree.toggle();
+  toggleLucidDictation();
+}
+// Paste at the cursor of whatever app is in front. The text always lands on the clipboard first, so
+// when the keystroke can't be sent (no Accessibility on the Mac, no /dev/uinput on Linux) the user can
+// still paste it themselves, and the bar says why (#paste never silent).
+function pasteAtCursor(text) {
+  const ready = (mediaKeys && typeof mediaKeys.pasteReadiness === 'function') ? mediaKeys.pasteReadiness() : { ok: true };
+  return clipboardWrite(text).then(() => {
+    if (!ready || !ready.ok) return { ok: false, reason: (ready && ready.reason) || 'unavailable' };
+    return new Promise(res => setTimeout(() => {
+      let sent;
+      try { sent = mediaKeys.pasteShortcut(); } catch (e) { console.log('[lucidtype] paste keystroke error: ' + e.message); sent = false; }
+      res(sent === false ? { ok: false, reason: 'error' } : { ok: true });
+    }, 30));
+  }, e => { console.log('[lucidtype] clipboard write failed: ' + e.message); return { ok: false, reason: 'error' }; });
+}
+// The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
+function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
+function resetLucidBar() {
+  const moved = lucidBar ? lucidBar.resetPosition() : (setLucidOption(LTM.KEYS.barPos, null), false);
+  console.log('[lucidtype] recording bar: position reset to the bottom centre');
+  if (!moved) notifyUser(LTM.TEXT.resetNoticeTitle, LTM.TEXT.resetNotice);
+}
+// Tray items (Dictation mode submenu + Reset), built by lucidtypeTray.js.
+function lucidTrayItemsSafe() {
+  try {
+    return require('./lucidtypeTray').lucidTrayItems({ hasPage: !!lucidtypeGrid(), mode: lucidMode(),
+      setMode: v => setLucidOption(LTM.KEYS.mode, LTM.validMode(v)), resetBar: resetLucidBar });
+  } catch (e) { return []; }
+}
+// Hands-free controller + recording bar, created once lucidDictation exists.
+function setupLucidHandsfree() {
+  if (!lucidDictation || lucidHandsfree) return;
+  try {
+    const { createBarWindow } = require('./lucidtypeBarWindow');
+    lucidBar = createBarWindow({
+      preload: path.join(__dirname, 'lucidtype-bar-preload.js'),
+      url: 'file://' + path.join(__dirname, 'lucidtype-bar.html').replace(/\\/g, '/'),
+      activeDisplay: lucidBarDisplay,
+      getPos: () => LTM.validBarPos(lucidtypeSettings().barPos),
+      savePos: pos => setLucidOption(LTM.KEYS.barPos, pos ? LTM.validBarPos(pos) : null),
+      onAction: a => { if (lucidHandsfree) lucidHandsfree.onBarAction(a); },
+      noActivate: win => { try { return require('./macNoActivate').preventActivation(win); } catch (e) { return false; } },
+      log: msg => console.log('[lucidtype] recording bar: ' + msg),
+    });
+  } catch (e) { console.log('[lucidtype] recording bar unavailable: ' + e.message); lucidBar = null; }
+  const noBar = { show() {}, setState() {}, setLevel() {}, hide() {} };
+  lucidHandsfree = createHandsfree({
+    settings: lucidHandsfreeSettings,
+    endpoints: () => lucidtypeVoiceEndpoints(),
+    capture: lucidDictation,
+    transform: lucidRunTransform,
+    paste: pasteAtCursor,
+    bar: lucidBar || noBar,
+    look: () => effectiveTheme(lucidtypeGrid()),
+    onActive: on => setLucidTrayRecording(on),
+    log: msg => console.log('[lucidtype] ' + msg),
+  });
+}
 // STT/TTS endpoints for dictation: the lucidtype page's per-page override (Advanced settings) over the
 // global config.settings.voice.
 function lucidtypeVoiceEndpoints() { return voiceConfig.resolveLucidEndpoints(config.settings, config.grids, process.platform, builtInSpeechInstalled()); }
@@ -3829,7 +3934,7 @@ function applyShortcuts() {
   // LucidType dictation hotkeys: toggle dictation + apply text. Global (fire regardless of focus) so
   // dictation starts from any app and Apply pastes into whatever window is foreground.
   const lt = lucidtypeSettings();
-  registerHotkey(lt.dictationHotkey, '-> lucidtype dictation', () => toggleLucidDictation());
+  registerHotkey(lt.dictationHotkey, '-> lucidtype dictation', () => onDictationHotkey());   // page dictation or hands-free, by mode
   registerHotkey(lt.applyHotkey, '-> lucidtype apply', () => lucidApply('hotkey'));
   registerHotkey(lt.cleanupHotkey, '-> lucidtype cleanup', () => { if (lucidDictation) lucidDictation.runCleanup(); });
   registerHotkey(lt.rewriteHotkey, '-> lucidtype rewrite', () => { if (lucidDictation) lucidDictation.runRewrite(); });
@@ -4077,6 +4182,7 @@ function trayMenu() {
     ...(appUpdater ? appUpdater.trayItems() : []),
     { type: 'separator' },
     { label: 'Open editor', click: () => openConfigWindow() },
+    ...lucidTrayItemsSafe(),   // LucidType: Dictation mode submenu (+ Reset recording bar position in hands-free modes)
     { label: micState ? 'Mic: on — click to disable' : 'Mic: off — click to enable', click: () => toggleMic() },
     { label: ringOn ? 'Knob ring: on — click to turn off' : 'Knob ring: off — click to turn on', click: () => toggleKnobRing() },
   ];
@@ -4543,6 +4649,10 @@ app.whenReady().then(async () => {
         log: msg => console.log('[lucidtype] ' + msg),
       });
       lucidDictation.ensureWindow();   // arm the hidden window so a hotkey can start dictation instantly
+      setupLucidHandsfree();
+      ipcMain.on('lucid-level', (e, v) => {   // hands-free: the capture's own level feeds the bar's meter
+        if (lucidDictation && lucidDictation.ownsSender(e.sender)) lucidDictation.onLevel(v);
+      });
       // Only the current capture window is serviced (a rebuilt window's dead predecessor is ignored).
       ipcMain.on('lucid-pcm', (e, bytes) => {
         if (!lucidDictation || !lucidDictation.ownsSender(e.sender)) return;
@@ -5273,6 +5383,7 @@ app.whenReady().then(async () => {
     if (previousDiscordApplicationId !== discordApplicationId(newCfg.settings.discord)
       && newCfg.settings.oauth && newCfg.settings.oauth.tokens) delete newCfg.settings.oauth.tokens.discord;
     newCfg.settings.obs = normalizeObsSettings(newCfg.settings.obs);
+    mergeLiveLucidOptions(previousConfig, newCfg);   // keep a tray mode change / bar drag made while the editor was open (#26)
     config = newCfg;
     if (config.grids.some(g => g.id === active)) config.activeGridId = active;
     else if (!config.grids.some(g => g.id === config.activeGridId)) config.activeGridId = (config.grids[0] || {}).id || null;
@@ -5586,6 +5697,11 @@ app.whenReady().then(async () => {
   });
   // macOS permissions block (Settings → Hardware): status, OS prompts on request, and System Settings
   // deep links. Feature code prompts lazily on first use; nothing here runs at startup.
+  // The editor's hands-free dropdowns read their labels from lucidtypeModes.js (one source of names).
+  ipcMain.handle('getLucidModes', (e) => {
+    if (!isFrom(e, configWin)) return null;
+    return JSON.parse(JSON.stringify({ KEYS: LTM.KEYS, MODES: LTM.MODES, FINISHES: LTM.FINISHES, STYLES: LTM.STYLES, DEFAULTS: LTM.DEFAULTS, TEXT: LTM.TEXT }));
+  });
   ipcMain.handle('getMacPermissions', (e) => { if (!isFrom(e, configWin)) return null; return macPermissions.status(); });
   ipcMain.handle('requestMacPermission', (e, kind) => { if (!isFrom(e, configWin)) return { ok: false, reason: 'unauthorized' }; return macPermissions.request(String(kind || '')); });
   ipcMain.handle('openMacPrivacyPane', (e, kind) => { if (!isFrom(e, configWin)) return false; return macPermissions.openSettings(String(kind || '')); });

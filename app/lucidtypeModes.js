@@ -47,9 +47,15 @@ const TEXT = Object.freeze({
   whenYouStop: 'When you stop',
   style: 'Style',
   resetBar: 'Reset recording bar position',
+  handsfreeHint: 'Press the dictation hotkey to start and again to stop. The text is pasted at your cursor. The recording bar\'s X cancels.',
   resetNoticeTitle: 'Bedrock Panel',
   resetNotice: 'The recording bar will open at the bottom centre of the screen.',
   working: 'Working…',
+  barRaw: 'Raw',           // the recording bar's row: Raw | Cleanup | Style▾
+  barCleanup: 'Cleanup',
+  barStyle: 'Style',
+  barCancel: 'Cancel',     // X's tooltip / accessible name
+  barMove: 'Drag to move', // the ⋮ grip's tooltip
   customDisabled: 'Custom (no prompt set)',
   customNeedsPrompt: 'Custom style needs a custom prompt. Add one under Rewrite, or pick another style.',
   aiFailed: reason => 'The AI step failed (' + reason + '), so what you said was pasted as is.',
@@ -67,6 +73,7 @@ const LIMITS = Object.freeze({
   NOTHING_MS: 3000,      // nothing transcribed after a failure
   NO_STT_MS: 4000,       // no speech server, at stop
   PASTE_FAIL_MS: 4000,   // paste couldn't be done (same weight as the AI message)
+  STT_PARTIAL_MS: 4000,  // after pasting what got through when the speech server died (#20)
 });
 
 const BAR = Object.freeze({

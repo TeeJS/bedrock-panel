@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   // Windows portable build: where the launcher unpacks the app (main: portableExtract.js)
   describePortableExtractDir(value) { return ipcRenderer.invoke('portableExtract:describe', value); },
   getApps() { return ipcRenderer.invoke('getApps'); },
+  getLucidModes() { return ipcRenderer.invoke('getLucidModes'); },   // hands-free dictation labels (lucidtypeModes.js)
   getMacPermissions() { return ipcRenderer.invoke('getMacPermissions'); },
   requestMacPermission(kind) { return ipcRenderer.invoke('requestMacPermission', kind); },
   openMacPrivacyPane(kind) { return ipcRenderer.invoke('openMacPrivacyPane', kind); },

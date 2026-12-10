@@ -50,7 +50,7 @@ The preload `app/lucidtype-bar-preload.js` exposes `window.lucidBar`:
   - `message`: already cut to `LIMITS.MSG_MAX`. It can show during `'recording'` (#20); `''` means none.
   - `messageLevel`: `'error'` | `'warn'` | `''`
   - `accent`: CSS colour for the 1 px outline (#15). `dark`: the theme's light/dark mode.
-- main → bar `lucid-bar-level`: a number from 0 to 1, about 30 per second, only while recording.
+- main → bar `lucid-bar-level`: a number from 0 to 1, only while recording. It comes once per 256 ms audio buffer (about 4 per second, the capture's own rate), so the bar's meter should ease between values (a CSS transition of about 200 ms).
 - bar → main `lucid-bar-action`:
   - `{type:'choose', choice:'raw'|'cleanup'}` or `{type:'choose', choice:'style', style}`
   - `{type:'cancel'}`, sent by X. It works in every phase (#16, #24).
