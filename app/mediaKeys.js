@@ -44,6 +44,10 @@ function createLinuxMediaKeys({ log, linuxInput, desktopBounds }) {
     transport(cmd) { const k = TRANSPORT[cmd]; return k ? input.tap(k) : false; },
     volume(v) { input.tap(v === 'mute' ? 'audio_mute' : (v > 0 ? 'audio_vol_up' : 'audio_vol_down')); },
     pasteShortcut() { return input.tap('v', ['control']); },
+    // Only reports: a helper that refused the job (no /dev/uinput access) is permanent, so the bar can
+    // say why instead of pasting into nothing. warmUp() runs at startup, so the failure is known by the
+    // time anyone dictates.
+    pasteReadiness() { return input.available() ? { ok: true } : { ok: false, reason: 'uinput' }; },
     available() { return input.available(); },
     // ---- monitor mode. The pointer device is made on demand, so entering the mode warms it up and
     // the first touch is not swallowed by device settle time.
