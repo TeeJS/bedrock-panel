@@ -51,6 +51,11 @@ const TEXT = Object.freeze({
   resetNoticeTitle: 'Bedrock Panel',
   resetNotice: 'The recording bar will open at the bottom centre of the screen.',
   working: 'Working…',
+  barRaw: 'Raw',           // the recording bar's row: Raw | Cleanup | Style▾
+  barCleanup: 'Cleanup',
+  barStyle: 'Style',
+  barCancel: 'Cancel',     // X's tooltip / accessible name
+  barMove: 'Drag to move', // the ⋮ grip's tooltip
   customDisabled: 'Custom (no prompt set)',
   customNeedsPrompt: 'Custom style needs a custom prompt. Add one under Rewrite, or pick another style.',
   aiFailed: reason => 'The AI step failed (' + reason + '), so what you said was pasted as is.',
