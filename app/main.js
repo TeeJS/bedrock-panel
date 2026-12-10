@@ -349,6 +349,8 @@ const DEFAULT_SETTINGS = { launchMode: 'editor', micOnLaunch: false, reservedDis
 function panelInputEnabled() { return appSettings().panelInput !== false; }
 const actionDeps = { fs, shell, exec, execFile, spawn, platform: process.platform, log: message => console.log(message) };
 const mediaKeys = createMediaKeys({ log: message => console.log(message), ensureTrusted: macPermissions.supported ? macPermissions.ensureTrusted : null,
+  // Hands-free paste readiness: a NON-prompting Accessibility check (ensureTrusted prompts).
+  isTrusted: macPermissions.supported ? () => systemPreferences.isTrustedAccessibilityClient(false) : null,
   // Linux only: its virtual pointer reports an absolute position across the whole desktop, so the
   // backend has to be told what "the whole desktop" currently is. Read per move, never cached.
   desktopBounds: () => { try { return linuxPointer.unionBounds(screen.getAllDisplays()); } catch (e) { return null; } } });
