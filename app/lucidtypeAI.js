@@ -57,7 +57,9 @@ function createLucidAI(deps) {
     if (opts.useEndpoint) return runEndpoint(sys, text, opts, timeoutMs);
     const backend = opts.backend === 'codex' ? 'codex' : opts.backend === 'copilot' ? 'copilot' : opts.backend === 'owui' ? 'owui' : 'claude';
     if (backend === 'owui') return runOwui(sys, text, opts, timeoutMs);
-    // CLI agents read one combined prompt (no system/user split).
+    // Claude gets the instructions as its system prompt and ONLY the text on stdin (see runClaude).
+    if (backend === 'claude') return (await runClaude(sys, text, timeoutMs)).trim();
+    // The other CLI agents read one combined prompt (no system/user split).
     const combined = sys + '\n\nText:\n' + text;
     if (backend === 'codex') return (await runCodex(combined, timeoutMs)).trim();
     if (backend === 'copilot') {
@@ -65,7 +67,7 @@ function createLucidAI(deps) {
       if (!exe) throw new Error('Copilot CLI not found on PATH');
       return String(await runCopilotBatchPrompt({ text: combined, timeoutMs, log, spawn: spawnImpl, exe })).trim();
     }
-    return (await runClaude(combined, timeoutMs)).trim();
+    throw new Error('unknown AI backend: ' + backend);
   }
 
   async function runEndpoint(sys, text, opts, timeoutMs) {
@@ -104,11 +106,20 @@ function createLucidAI(deps) {
     return content.trim();
   }
 
-  function runClaude(input, timeoutMs) {
+  // The instructions go in --system-prompt and only the user's text goes on stdin. Sent as one
+  // combined blob, Claude read the instructions as part of the message and sometimes answered with a
+  // preamble ("Grammar-corrected text: ...") that then got pasted. The text stays on stdin, never
+  // argv: a command line is visible to other processes and logged by EDR, and Windows caps it near
+  // 32K. The flags match LucidType's cleaner_cli.go: no tools run on the text (--tools "" plus
+  // --safe-mode), the user's MCP servers aren't loaded (--strict-mcp-config, faster), and each call
+  // stays out of the session history (--no-session-persistence).
+  function runClaude(sys, text, timeoutMs) {
     const exe = (d.findClaudeExe || require('./claudevoice-session').findClaudeExe)();
     if (!exe) return Promise.reject(new Error('Claude CLI not found on PATH'));
+    const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
+    if (sys) args.push('--system-prompt', sys);
     // getClaudeEnv() carries the optional Auth-tab token (CLAUDE_CODE_OAUTH_TOKEN) when one is set.
-    return runProc(exe, ['-p'], input, false, timeoutMs, getClaudeEnv()).then(r => r.stdout);
+    return runProc(exe, args, text, false, timeoutMs, getClaudeEnv()).then(r => r.stdout);
   }
   async function runCodex(input, timeoutMs) {
     const exe = (d.findCodexExe || require('./codexvoice-session').findCodexExe)();
