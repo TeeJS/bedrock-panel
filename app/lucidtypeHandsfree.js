@@ -39,7 +39,8 @@ function createHandsfree(deps) {
   function barState() {
     const s = d.settings();
     const look = d.look ? d.look() : {};
-    return { phase: phase === 'stopping' ? 'working' : (phase === 'idle' ? 'message' : phase),
+    // 'stopping' looks like 'working' on the bar; 'idle' never reaches it (the bar is hidden then).
+    return { phase: phase === 'stopping' ? 'working' : phase,
       choice, style, customAvailable: !!s.customAvailable,
       message: M.cut(message), messageLevel, accent: look.accent || '', dark: !!look.dark };
   }
@@ -141,6 +142,8 @@ function createHandsfree(deps) {
       return showThenClose(why, M.LIMITS.PASTE_FAIL_MS);
     }
     if (aiError) return showThenClose(M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
+    // Part of the dictation is missing: say so after pasting what got through (#20, as v0.3.0 does).
+    if (sttFailed) return showThenClose(M.TEXT.sttStopped, M.LIMITS.STT_PARTIAL_MS);
     finish();
   }
 

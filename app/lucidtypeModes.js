@@ -73,6 +73,7 @@ const LIMITS = Object.freeze({
   NOTHING_MS: 3000,      // nothing transcribed after a failure
   NO_STT_MS: 4000,       // no speech server, at stop
   PASTE_FAIL_MS: 4000,   // paste couldn't be done (same weight as the AI message)
+  STT_PARTIAL_MS: 4000,  // after pasting what got through when the speech server died (#20)
 });
 
 const BAR = Object.freeze({

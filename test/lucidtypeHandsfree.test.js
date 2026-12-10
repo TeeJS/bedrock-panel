@@ -140,6 +140,8 @@ test('speech server dies mid-recording: message at once, then what got through p
   await r.finishStop();
   assert.strictEqual(r.calls.transforms.length, 0);
   assert.deepStrictEqual(r.calls.pasted, ['first']);
+  assert.strictEqual(r.last().message, M.TEXT.sttStopped);   // then says part is missing, for 4 s
+  assert.strictEqual(r.timers[r.timers.length - 1].ms, 4000);
 });
 
 test('nothing transcribed after a failure: message for 3 s, nothing pasted', async () => {
