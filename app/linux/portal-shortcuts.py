@@ -128,7 +128,12 @@ class Shortcuts:
         out('changed ' + json.dumps(self.triggers(shortcuts)))
 
     def on_activated(self, _c, _s, _p, _i, _sig, params, _u):
-        out('activated ' + params.unpack()[1])
+        # Activated is broadcast to every portal client on the bus, ours or not. Only act on our own
+        # session, or a second helper process (a leaked one, or another app's) double-fires each press.
+        unpacked = params.unpack()
+        if unpacked[0] != self.session:
+            return
+        out('activated ' + unpacked[1])
 
 
 def main():
