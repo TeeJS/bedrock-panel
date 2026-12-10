@@ -45,6 +45,7 @@ function createVAD(opts) {
   let gen = 0;             // bumped by every start() and stop(): a start() that a stop() overtook stands down
   let inputDeviceId = '';   // '' = system default; set via setInputDevice() before start()
   let fellBack = false;     // start() could not open inputDeviceId and is on the system default instead
+  let endCb = null;         // the running start()'s onSpeechEnd, for stop({ flush: true })
 
   function rms(float32) {
     let sum = 0;
@@ -93,6 +94,7 @@ function createVAD(opts) {
   async function start(onSpeechStart, onSpeechEnd, onLevel) {
     const audio = { channelCount: 1, sampleRate: SAMPLE_RATE };
     const mine = ++gen;
+    endCb = onSpeechEnd || null;
     const { stream: opened, fellBack: fb } = await openMicStream(navigator.mediaDevices, audio, inputDeviceId);
     // stop() ran while the mic was opening: release it rather than start an orphan capture.
     if (mine !== gen) { try { opened.getTracks().forEach(t => t.stop()); } catch (e) {} return; }
@@ -165,8 +167,17 @@ function createVAD(opts) {
     speaking = false; chunks = []; preRoll = []; voicedSamples = 0; continued = false;   // the lead-in held the speaker's tail too
   }
 
-  function stop() {
+  // stop({ flush: true }) ships the utterance in progress first, if it holds enough voiced audio:
+  // hands-free dictation stops on a keypress, often mid-sentence, and dropping that tail lost the
+  // last words. Plain stop() still drops it (every existing caller relies on that).
+  function stop(opts) {
+    if (opts && opts.flush && speaking && endCb) {
+      const enough = voicedMs() >= (continued ? Math.min(TAIL_MIN_MS, minSpeechMs) : minSpeechMs);
+      const captured = chunks;
+      if (enough && captured.length) { try { endCb(toPCM16(captured)); } catch (e) {} }
+    }
     gen++;
+    endCb = null;
     clearTimeout(hangoverTimer); hangoverTimer = null;
     speaking = false; chunks = []; preRoll = [];
     try { if (processor) processor.disconnect(); } catch (e) {}
