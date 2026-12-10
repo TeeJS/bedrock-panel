@@ -22,7 +22,7 @@ function rig(over) {
     endpoints: () => o.stt ? { sttHost: 'h', sttPort: 1 } : {},
     capture,
     transform: req => { calls.transforms.push(req); return new Promise((res, rej) => aiQ.push({ res, rej })); },
-    paste: async t => { calls.pasted.push(t); return o.paste || { ok: true }; },
+    paste: async (t, isCurrent) => { calls.pasted.push(t); calls.isCurrent = isCurrent; return o.paste || { ok: true }; },
     bar: { show: s => { calls.shown++; calls.bar.push(s); }, setState: s => calls.bar.push(s), setLevel: v => calls.levels.push(v), hide: () => calls.hidden++ },
     look: () => ({ accent: '#0af', dark: true }),
     onActive: on => calls.active.push(on),
@@ -193,4 +193,17 @@ test('busy capture (page dictation running) does not open the bar', () => {
 test('messages are cut to 90 characters', () => {
   const s = M.cut('x'.repeat(200));
   assert.strictEqual(s.length, M.LIMITS.MSG_MAX);
+});
+
+test('the paste gets a validity check that X turns false (X in the paste-timer gap pastes nothing)', async () => {
+  const r = rig();
+  r.hf.toggle();
+  r.cb().onText('hello');
+  r.hf.toggle();
+  await r.finishStop();
+  assert.deepStrictEqual(r.calls.pasted, ['hello']);
+  assert.strictEqual(typeof r.calls.isCurrent, 'function');
+  assert.strictEqual(r.calls.isCurrent(), true);
+  r.hf.toggle();   // a new session moves gen on, as X does
+  assert.strictEqual(r.calls.isCurrent(), false);
 });

@@ -134,7 +134,7 @@ function createHandsfree(deps) {
     }
     if (g !== gen) return;
     let pr;
-    try { pr = await d.paste(out); } catch (e) { pr = { ok: false, reason: 'error' }; log('hands-free: paste error: ' + e.message); }
+    try { pr = await d.paste(out, () => g === gen); } catch (e) { pr = { ok: false, reason: 'error' }; log('hands-free: paste error: ' + e.message); }
     if (g !== gen) return;
     log('hands-free: ' + (pr && pr.ok ? 'pasted ' : 'paste failed (' + (pr && pr.reason) + ') for ') + out.length + ' chars');
     if (!pr || !pr.ok) {
