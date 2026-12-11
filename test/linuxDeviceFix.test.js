@@ -271,3 +271,19 @@ test('linuxInput: late events from a replaced helper never touch the new one', (
   procs[1].stdout.emit('data', 'ready\n');
   assert.strictEqual(input.isReady(), false);
 });
+
+test('runner: a kill error is not an exit; the process stays owned until it really exits', async () => {
+  let proc, spawned = 0;
+  const fix = createDeviceFix(base({ input: fakeInput({ becomesReady: true }), runTimeoutMs: 20, spawn: () => {
+    spawned++; proc = new EventEmitter(); proc.pid = 4242;
+    proc.kill = () => { setTimeout(() => proc.emit('error', new Error('kill EPERM')), 0); return false; };
+    return proc;
+  } }));
+  assert.strictEqual((await fix.run()).status, 'timeout');
+  await new Promise(r => setTimeout(r, 20));          // the kill error arrives
+  assert.strictEqual((await fix.run()).status, 'busy');
+  assert.strictEqual(spawned, 1);
+  proc.emit('exit', 126, null);
+  await fix.run();
+  assert.strictEqual(spawned, 2);
+});

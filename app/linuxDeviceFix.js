@@ -60,7 +60,12 @@ function createDeviceFix(options) {
         log('fix typing access: no result by the deadline; asked the process to stop (' + (killed ? 'signal sent' : 'signal failed') + ')');
         settle({ code: null, timeout: true, signalled: killed });
       }, runTimeoutMs);
-      proc.on('error', e => { exited(); settle({ code: null, error: String(e && e.message) }); });
+      // 'error' is also emitted when a kill fails (EPERM), which says nothing about the process having
+      // exited. Only a process that never got a pid (spawn failed) is known to be gone.
+      proc.on('error', e => {
+        if (proc.pid === undefined) { exited(); settle({ code: null, error: String(e && e.message) }); }
+        else log('fix typing access: process error while running: ' + String(e && e.message));
+      });
       proc.on('exit', (code, signal) => { exited(); settle({ code: code === null ? null : code, signal }); });
     });
   }
