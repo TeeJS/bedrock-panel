@@ -15,7 +15,7 @@
 //   endpoints()   -> { sttHost, sttPort }
 //   capture       -> lucidDictation: startSession(cb) -> bool, stopSession() -> Promise, cancelSession()
 //   transform({ kind, mode, text }) -> Promise<string>      (the page's cleanup/rewrite AI call)
-//   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly }>  (reason: 'accessibility'|'not-listed'|'uinput'|'unavailable'|'error';
+//   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly }>  (reason: 'accessibility'|'not-listed'|'no-addon'|'uinput'|'unavailable'|'error';
 //                    app: the app's name, for 'not-listed'; clipboardOnly: ok, but the user presses Cmd+V themselves)
 //   bar           -> { show(state), setState(state), setLevel(v), hide() }
 //   look()        -> { accent, dark }                         (theme for the outline)
@@ -142,13 +142,14 @@ function createHandsfree(deps) {
     log('hands-free: ' + (pr && pr.ok ? 'pasted ' : 'paste failed (' + (pr && pr.reason) + ') for ') + out.length + ' chars');
     if (!pr || !pr.ok) {
       const reason = pr && pr.reason;
-      // The Mac's two permission answers carry a button that opens the pasting setup: nobody is sent to
+      // The Mac's own answers carry a button that opens the pasting setup: nobody is sent to
       // look for a setting themselves (T.J. #1264).
       if (reason === 'accessibility') return showThenClose(M.TEXT.pasteNoAccessibility, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteSetup);
       if (reason === 'not-listed') return showThenClose(M.TEXT.pasteNotListed(pr.app), M.LIMITS.PASTE_FAIL_MS, 'warn', M.ACTIONS.pasteSetup);
+      if (reason === 'no-addon') return showThenClose(M.TEXT.pasteNoAddon, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteSetup);
       return showThenClose(reason === 'uinput' ? M.TEXT.pasteNoUinput : M.TEXT.pasteFailed, M.LIMITS.PASTE_FAIL_MS);
     }
-    if (aiError) return showThenClose(pr.clipboardOnly ? M.TEXT.aiFailedClipboard : M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
+    if (aiError) return showThenClose(pr.clipboardOnly ? M.TEXT.aiFailedClipboard(aiError) : M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
     // Part of the dictation is missing: say so after pasting what got through (#20, as v0.3.0 does).
     if (sttFailed) return showThenClose(M.TEXT.sttStopped, M.LIMITS.STT_PARTIAL_MS);
     if (pr.clipboardOnly) return showThenClose(M.TEXT.clipboardReady, M.LIMITS.CLIPBOARD_MS, 'info');
@@ -194,7 +195,9 @@ function createHandsfree(deps) {
     finish();
   }
 
-  return { toggle, onBarAction, cancel, isActive: () => phase !== 'idle', phase: () => phase };
+  return { toggle, onBarAction, cancel, isActive: () => phase !== 'idle',
+    // Recording, or its text is still on the way to the cursor: nothing may take the focus (a message may).
+    isBusy: () => phase !== 'idle' && phase !== 'message', phase: () => phase };
 }
 
 module.exports = { createHandsfree };

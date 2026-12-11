@@ -20,13 +20,15 @@ test('view: each state shows what is needed and no more', () => {
   assert.deepEqual([some.ok, some.buttons[0].label], [true, 'Add apps…']);
   const all = view({ ...base, permission: 'granted' });
   assert.deepEqual([all.ok, all.steps, all.buttons], [true, [], []]);
+  const broken = view({ ...base, permission: 'unavailable' });
+  assert.deepEqual([broken.ok, broken.buttons[0].id], [false, 'download']);
   const clip = view({ ...base, method: 'clipboard' });
   assert.deepEqual([clip.ok, clip.status, clip.steps, clip.buttons], [true, '', [], []]);
   assert.equal(view({ ...base, method: 'nonsense' }).method, '');
 });
 
 test('view: it never tells the user to go looking (T.J. #1264)', () => {
-  for (const permission of ['not-granted', 'chosen-apps', 'granted']) for (const canPrompt of [true, false]) {
+  for (const permission of ['not-granted', 'chosen-apps', 'granted', 'unavailable']) for (const canPrompt of [true, false]) {
     const v = view({ ...base, permission, canPrompt });
     if (v.steps.length) assert.ok(v.buttons.length, 'steps always come with the button that opens the page');
     assert.doesNotMatch(JSON.stringify(v), /→|Privacy & Security/);
@@ -51,7 +53,7 @@ function rig(o = {}) {
   const s = createPasteSetup({ BrowserWindow: Win,
     screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 800 } }) },
     macPaste: { permission: () => o.permission || 'not-granted', canPrompt: () => !!o.canPrompt, request: () => { c.asked++; } },
-    getMethod: () => c.method, setMethod: v => { c.method = v; }, openPage: () => { c.pages++; }, location: () => 'x' });
+    getMethod: () => c.method, setMethod: v => { c.method = v; }, openPage: () => { c.pages++; }, openDownload: () => { c.downloads = (c.downloads || 0) + 1; }, busy: () => !!o.busy, location: () => 'x' });
   c.say = (ch, d) => c.windows[0].webContents.emit('ipc-message', {}, ch, d);
   c.close = () => c.windows.forEach(w => { if (!w.dead) w.close(); });
   return { s, c };
@@ -70,7 +72,7 @@ test('a blocked paste: the window opens AND macOS\'s page opens beside it; the w
 });
 
 test('the page is not opened when there is nothing to do there', () => {
-  for (const o of [{ permission: 'granted' }, { method: 'clipboard' }]) {
+  for (const o of [{ permission: 'granted' }, { permission: 'unavailable' }, { method: 'clipboard' }]) {
     const { s, c } = rig(o);
     s.open(true);
     assert.equal(c.pages, 0);
@@ -86,7 +88,7 @@ test('before macOS 27.3 the app asks macOS too', () => {
 });
 
 test('switching on hands-free opens it only when something is missing', () => {
-  for (const [o, want] of [[{}, true], [{ permission: 'granted' }, false], [{ permission: 'chosen-apps' }, false], [{ method: 'clipboard' }, false]]) {
+  for (const [o, want] of [[{}, true], [{ permission: 'unavailable' }, true], [{ permission: 'granted' }, false], [{ permission: 'chosen-apps' }, false], [{ method: 'clipboard' }, false]]) {
     const { s, c } = rig(o);
     assert.equal(s.openIfNeeded(), want);
     assert.equal(c.windows.length, want ? 1 : 0);
@@ -108,4 +110,19 @@ test('the window\'s clicks: the choice is saved, the button opens the page, Done
   assert.equal(c.pages, 1);
   c.say('paste-setup-close');
   assert.equal(c.windows[0].dead, true);
+});
+
+test('while something is being dictated the window\'s buttons lead nowhere', () => {
+  const o = { busy: true };
+  const { s, c } = rig(o);
+  s.open(false);
+  c.say('paste-setup-button', 'open');
+  assert.equal(c.pages, 0);
+  assert.equal(c.sent[c.sent.length - 1].busy, true, 'and the page is told why');
+  o.busy = false;
+  c.say('paste-setup-button', 'open');
+  assert.equal(c.pages, 1);
+  c.say('paste-setup-button', 'download');
+  assert.deepEqual([c.pages, c.downloads], [1, 1]);
+  c.close();
 });

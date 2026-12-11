@@ -11,6 +11,7 @@
  *   reason 'accessibility'    macOS blocks us: nothing was pressed, and the setup opens by itself
  *   reason 'not-listed'       27.3+ "choose apps" and this app isn't chosen: Cmd+V was still tried, since
  *                             macOS's per-app answer may be wrong and a blocked keystroke is just dropped
+ *   reason 'no-addon'         this copy of the app has no working add-on: nothing was pressed
  *   reason 'cancelled' / 'error'
  * The text always goes on the clipboard first and stays there. Nothing ever retries by itself.
  */
@@ -50,7 +51,7 @@ function createMacPaste(options) {
   }
 
   const supported = () => !!native();
-  const permission = () => call('permission', 'not-granted');
+  const permission = () => (supported() ? call('permission', 'not-granted') : 'unavailable');
   const canPrompt = () => call('canPrompt', true);
   const canControl = bundle => call('canControl', false, String(bundle || ''));
   const request = () => { call('request'); };
@@ -74,7 +75,8 @@ function createMacPaste(options) {
     try { await clipboardWrite(text); }
     catch (e) { log('clipboard write failed: ' + (e && e.message)); return { ok: false, reason: 'error' }; }
     if (cancelled()) return { ok: false, reason: 'cancelled' };
-    if (clipboardOnly()) return { ok: true, clipboardOnly: true };
+    if (clipboardOnly()) return { ok: true, clipboardOnly: true };   // needs no add-on and no permission
+    if (!supported()) return { ok: false, reason: 'no-addon' };
     await new Promise(r => setT(r, SETTLE_MS));
     if (cancelled()) return { ok: false, reason: 'cancelled' };   // X can land in the gap
     const front = frontmost();

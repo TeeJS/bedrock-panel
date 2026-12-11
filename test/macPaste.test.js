@@ -3,8 +3,6 @@
 // rules are LucidType's; the native add-on is a fake here.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
 const { createMacPaste, OPEN_EVERY_MS } = require('../app/macPaste');
 
 function rig(o = {}) {
@@ -101,15 +99,16 @@ test('off the Mac, or without the add-on: unsupported, and nothing throws', () =
   assert.equal(loads, 0);
   const missing = rig({ load: () => { throw new Error('not built'); } }).m;
   assert.equal(missing.supported(), false);
-  assert.equal(missing.permission(), 'not-granted');
+  assert.equal(missing.permission(), 'unavailable');
   assert.deepEqual(missing.frontmost(), { pid: 0, bundleId: '', name: '' });
 });
 
-test('the native add-on: LucidType\'s rules, and it is built', () => {
-  const s = fs.readFileSync(path.join(__dirname, '..', 'native', 'mac', 'keystrokes.m'), 'utf8');
-  assert.match(s, /\{ 27, 3, 0 \}/, 'the version that changed the permission');
-  assert.match(s, /AXTrustedCheckOptionTargetBundleIdentifier/, 'the per-app question');
-  assert.match(s, /CGEventPost\(kCGSessionEventTap, down\)/, 'the session tap: the HID tap merges in held hotkey modifiers');
-  for (const f of ['permission', 'canPrompt', 'canControl', 'frontmost', 'request', 'pasteCmdV']) assert.ok(s.includes('{ "' + f + '",'), f);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'build-mac-helpers.js'), 'utf8'), /name: 'keystrokes'/);
+test('without the add-on it fails closed, and "Clipboard only" still works', async () => {
+  const load = () => { throw new Error('not built'); };
+  const broken = rig({ load });
+  assert.deepEqual(await broken.m.paste('x'), { ok: false, reason: 'no-addon' });
+  assert.deepEqual(broken.c.wrote, ['x'], 'the text is on the clipboard either way');
+  const clip = rig({ load, clipboardOnly: true });
+  assert.deepEqual(await clip.m.paste('x'), { ok: true, clipboardOnly: true });
+  assert.equal(broken.c.keys + broken.c.self + broken.c.opened + clip.c.keys, 0);
 });

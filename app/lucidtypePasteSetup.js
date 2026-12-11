@@ -22,8 +22,9 @@ function appLocation(appPath, home) {
   return 'the “' + path.posix.basename(dir) + '” folder';
 }
 
-// permission: 'granted' | 'chosen-apps' | 'not-granted'. canPrompt: before macOS 27.3.
-function view({ method, permission, canPrompt, location }) {
+// permission: 'granted' | 'chosen-apps' | 'not-granted' | 'unavailable'. canPrompt: before macOS 27.3.
+// busy: a recording or its paste is still running, so nothing here may open another window.
+function view({ method, permission, canPrompt, location, busy }) {
   const clipboard = validMethod(method) === CLIPBOARD_ONLY;
   const v = {
     method: validMethod(method),
@@ -31,7 +32,7 @@ function view({ method, permission, canPrompt, location }) {
       { value: PASTE_FOR_ME, label: 'Paste for me', note: 'Bedrock Panel presses ⌘V for you. macOS has to allow that once.' },
       { value: CLIPBOARD_ONLY, label: 'Clipboard only (press ⌘V yourself)', note: 'No permission needed. Your text goes on the clipboard, and you press ⌘V.' },
     ],
-    steps: [], status: '', ok: false, buttons: [],
+    steps: [], status: '', ok: false, buttons: [], busy: !!busy,
   };
   if (clipboard) { v.ok = true; return v; }
   if (permission === 'granted') { v.ok = true; v.status = '✓ Allowed. Bedrock Panel can paste into any app.'; return v; }
@@ -42,7 +43,13 @@ function view({ method, permission, canPrompt, location }) {
     v.buttons = [{ id: 'open', label: 'Add apps…', primary: true }];
     return v;
   }
-  v.status = 'Not allowed yet. This changes by itself when it is.';
+  if (permission === 'unavailable') {
+    v.status = 'This copy of Bedrock Panel can’t paste: part of it is missing.';
+    v.steps = ['Download Bedrock Panel and install it again, or choose “Clipboard only” above.'];
+    v.buttons = [{ id: 'download', label: 'Download Bedrock Panel…', primary: true }];
+    return v;
+  }
+  v.status = 'Not allowed yet. This updates on its own once you allow it.';
   if (canPrompt) {
     v.steps = ['Click “Allow pasting”, then switch Bedrock Panel on in the page that opens.'];
     v.buttons = [{ id: 'allow', label: 'Allow pasting', primary: true }];
@@ -60,10 +67,10 @@ function view({ method, permission, canPrompt, location }) {
 
 const POLL_MS = 1000;   // the live status, only while the window is open
 
-function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMethod, openPage, location, dark, log }) {
+function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMethod, openPage, openDownload, busy, location, dark, log }) {
   const say = log || (() => {});
   let win = null, timer = null;
-  const state = () => Object.assign(view({ method: getMethod(), permission: macPaste.permission(), canPrompt: macPaste.canPrompt(), location: location() }), { dark: !!(dark && dark()) });
+  const state = () => Object.assign(view({ method: getMethod(), permission: macPaste.permission(), canPrompt: macPaste.canPrompt(), location: location(), busy: !!(busy && busy()) }), { dark: !!(dark && dark()) });
   function push() { if (win && !win.isDestroyed()) { try { win.webContents.send('paste-setup-state', state()); } catch (e) {} } }
   // macOS's page. Before 27.3 Apple's own permission box comes first; it also lists the app there.
   function goToPage() {
@@ -74,7 +81,10 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
   function onMessage(channel, data) {
     if (channel === 'paste-setup-ready') return push();
     if (channel === 'paste-setup-method') { setMethod(validMethod(data)); return push(); }
-    if (channel === 'paste-setup-button') return goToPage();   // every button leads to the one macOS page
+    if (channel === 'paste-setup-button') {
+      if (busy && busy()) return push();   // another window in front now would catch the paste
+      return data === 'download' ? openDownload() : goToPage();   // the rest all lead to the one macOS page
+    }
     if (channel === 'paste-setup-close') { if (win && !win.isDestroyed()) win.close(); }
   }
   // takeThere: also open macOS's page (a blocked paste, the bar's button). The window floats, so its
@@ -98,11 +108,11 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
       win.loadFile(path.join(__dirname, 'lucidtype-paste.html'));
       timer = setInterval(push, POLL_MS);
     }
-    if (takeThere && macPaste.permission() !== 'granted' && getMethod() !== CLIPBOARD_ONLY) goToPage();
+    if (takeThere && ['not-granted', 'chosen-apps'].includes(macPaste.permission()) && getMethod() !== CLIPBOARD_ONLY) goToPage();
   }
   // Hands-free was just switched on: only speak up when something is actually missing.
   function openIfNeeded() {
-    if (getMethod() === CLIPBOARD_ONLY || macPaste.permission() !== 'not-granted') return false;
+    if (getMethod() === CLIPBOARD_ONLY || !['not-granted', 'unavailable'].includes(macPaste.permission())) return false;
     open(false);
     return true;
   }

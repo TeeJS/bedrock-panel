@@ -3272,11 +3272,13 @@
             if (!on) return;
             const [cls, text, button] = p.method === 'clipboard' ? ['ok', 'clipboard only', 'Change…']
               : p.permission === 'granted' ? ['ok', 'allowed', 'Change…']
+              : p.permission === 'unavailable' ? ['off', 'not working in this copy', 'Fix…']
               : p.permission === 'chosen-apps' ? ['ok', 'allowed for the apps you chose', 'Add apps…']
               : ['off', 'not allowed yet', 'Set up pasting…'];
             const st = document.getElementById('ltPasteStatus');
             st.className = 'stpill ' + cls; st.textContent = text;
-            document.getElementById('ltPasteSetup').textContent = button;
+            const btn = document.getElementById('ltPasteSetup');
+            btn.textContent = button; btn.disabled = p.busy; btn.title = p.busy ? 'Finish dictating first' : '';
           }).catch(() => {});
         };
         if (pasteRow) {

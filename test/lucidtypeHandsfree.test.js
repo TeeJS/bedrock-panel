@@ -225,7 +225,7 @@ test('main.js pasteAtCursor + controller: X in the 30 ms gap sends no keystroke'
   let timerFn = null; const keys = [];
   const ctx = {
     mediaKeys: { pasteReadiness: () => ({ ok: true }), pasteShortcut: () => { keys.push(1); return true; } },
-    macPaste: null,   // not a Mac: the Mac's own path is in macPaste.test.js
+    process: { platform: 'linux' },   // the Mac's own path: lucidtypePasteMain.test.js
     clipboardWrite: () => Promise.resolve(),
     setTimeout: fn => { timerFn = fn; return 1; },
     console,
@@ -246,19 +246,19 @@ test('main.js pasteAtCursor + controller: X in the 30 ms gap sends no keystroke'
 });
 
 test('our own bar messages fit the bar whole; a long AI reason is shortened, not the sentence', () => {
-  for (const k of ['customNeedsPrompt', 'sttStopped', 'noStt', 'clipboardReady', 'aiFailedClipboard', 'pasteNoAccessibility', 'pasteNoUinput', 'pasteFailed', 'working']) {
+  for (const k of ['customNeedsPrompt', 'sttStopped', 'noStt', 'clipboardReady', 'pasteNoAddon', 'pasteNoAccessibility', 'pasteNoUinput', 'pasteFailed', 'working']) {
     assert.ok(M.TEXT[k].length <= M.LIMITS.MSG_MAX, k + ' is ' + M.TEXT[k].length + ' characters');
     assert.strictEqual(M.cut(M.TEXT[k]), M.TEXT[k]);
   }
   const long = M.TEXT.aiFailed('x'.repeat(300));
-  assert.ok(long.length <= M.LIMITS.MSG_MAX);
+  assert.ok(long.length <= M.LIMITS.MSG_MAX && M.TEXT.aiFailedClipboard('x'.repeat(300)).length <= M.LIMITS.MSG_MAX);
   assert.ok(long.endsWith('so what you said was pasted as is.'));
   assert.strictEqual(M.cut(long), long);
   assert.strictEqual(M.TEXT.aiFailed('timed out'), 'The AI step failed (timed out), so what you said was pasted as is.');
 });
 
 test('the Mac\'s paste messages: a button that opens the setup, and no page to go and find', async () => {
-  for (const [paste, text] of [[{ ok: false, reason: 'accessibility' }, M.TEXT.pasteNoAccessibility], [{ ok: false, reason: 'not-listed', app: 'Mail' }, M.TEXT.pasteNotListed('Mail')]]) {
+  for (const [paste, text] of [[{ ok: false, reason: 'accessibility' }, M.TEXT.pasteNoAccessibility], [{ ok: false, reason: 'not-listed', app: 'Mail' }, M.TEXT.pasteNotListed('Mail')], [{ ok: false, reason: 'no-addon' }, M.TEXT.pasteNoAddon]]) {
     const r = rig({ paste });
     r.hf.toggle(); r.cb().onText('x'); r.hf.toggle(); await r.finishStop();
     assert.strictEqual(r.last().message, text);
@@ -282,7 +282,7 @@ test('clipboard only: the bar says the text is ready, with no button', async () 
   const p = rig({ mode: 'polished', paste: { ok: true, clipboardOnly: true } });
   p.hf.toggle(); p.cb().onText('x'); p.hf.toggle(); await p.finishStop();
   p.aiQ[0].rej(new Error('down')); await p.tick(); await p.tick();
-  assert.strictEqual(p.last().message, M.TEXT.aiFailedClipboard, 'nothing was pasted, so it must not say so');
+  assert.strictEqual(p.last().message, M.TEXT.aiFailedClipboard('down'), 'nothing was pasted, so it must not say so');
 });
 
 test('a click with no button showing does nothing to a recording', () => {

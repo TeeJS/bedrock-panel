@@ -24,10 +24,12 @@
     $('need').style.display = s.status ? '' : 'none';
     $('status').textContent = s.status;
     $('status').className = s.ok ? 'ok' : '';
+    $('busy').style.display = s.busy && s.buttons.length ? '' : 'none';
     $('steps').className = s.steps.length === 1 ? 'one' : '';
     $('steps').replaceChildren(...s.steps.map(t => el('li', t)));
     $('buttons').replaceChildren(...s.buttons.map(b => {
       const btn = el('button', b.label, b.primary ? 'primary' : '');
+      btn.disabled = s.busy;
       btn.onclick = () => window.pasteSetup.button(b.id);
       return btn;
     }));

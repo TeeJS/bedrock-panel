@@ -61,20 +61,15 @@ const TEXT = Object.freeze({
   customDisabled: 'Custom (no prompt set)',
   customNeedsPrompt: 'Custom style needs a custom prompt. Add one under Rewrite, or pick another style.',
   // Only the outside reason is shortened, so the sentence always ends in full within MSG_MAX.
-  aiFailed: reason => {
-    const pre = 'The AI step failed (', post = '), so what you said was pasted as is.';
-    const room = LIMITS.MSG_MAX - pre.length - post.length;
-    let r = String(reason == null ? '' : reason).replace(/\s+/g, ' ').trim();
-    if (r.length > room) r = r.slice(0, room - 1) + '…';
-    return pre + r + post;
-  },
+  aiFailed: reason => withReason('The AI step failed (', reason, '), so what you said was pasted as is.'),
   sttStopped: 'Speech server stopped responding; the rest wasn\'t transcribed.',
   noStt: 'No speech server is set up. Add it in Settings → TTS/STT.',
-  // Mac pasting (lucidtypePasteMac.js). The first two come with the "Set up pasting…" button below, so
-  // neither names a page to look for.
+  // Mac pasting (macPaste.js). The first three come with the "Set up pasting…" button below, so
+  // none of them names a page to look for.
   pasteNoAccessibility: 'The Mac blocked the paste. Your text is on the clipboard: press ⌘V.',
+  pasteNoAddon: 'This copy of Bedrock Panel can\'t paste. Your text is on the clipboard: press ⌘V.',
   pasteNotListed: app => 'Nothing in ' + shortName(app) + '? Press ⌘V: the Mac may not allow pasting there.',
-  aiFailedClipboard: 'The AI step failed. What you said is on the clipboard: press ⌘V.',
+  aiFailedClipboard: reason => withReason('The AI step failed (', reason, '), so what you said is on the clipboard: press ⌘V.'),
   clipboardReady: 'Your text is on the clipboard. Press ⌘V to paste it.',
   pasteNoUinput: 'Can\'t paste: no /dev/uinput access (see the Linux setup guide). Text is on the clipboard.',
   pasteFailed: 'Couldn\'t paste. The text is on the clipboard.',
@@ -106,6 +101,13 @@ const BAR = Object.freeze({
   OUTLINE: 1,            // px outline in the theme accent colour
 });
 
+// pre + reason + post, with only the reason shortened.
+function withReason(pre, reason, post) {
+  const room = LIMITS.MSG_MAX - pre.length - post.length;
+  let r = String(reason == null ? '' : reason).replace(/\s+/g, ' ').trim();
+  if (r.length > room) r = r.slice(0, room - 1) + '…';
+  return pre + r + post;
+}
 // An app's name, short enough for the bar ('this app' when the OS gave none).
 function shortName(name) {
   const s = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();

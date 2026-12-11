@@ -112,7 +112,13 @@ The same rules as LucidType. On a Mac `pasteAtCursor` hands over to `macPaste.pa
 - **macOS 27.3+ "Choose Apps", and this app isn't chosen:** Cmd+V is still tried, then the bar says so
   (`TEXT.pasteNotListed`) with the same button. Nothing opens by itself.
 - **Clipboard only** (`KEYS.pasteMethod`): no key and no permission; the bar says the text is ready.
-- The window also opens when hands-free is switched on (tray or editor) and macOS would block it.
+- **The add-on won't load:** no key, and the old keystroke code is never used instead; "Clipboard only"
+  still works. The bar's button leads to the window, which offers the download.
+- The window also opens when hands-free is switched on (tray or editor) and macOS would block it, but never
+  while something is being dictated: it waits for the end (`lucidBusy`, `offerPasteSetup`). Its buttons and
+  the editor's are off until then too.
+- The choice belongs to the LucidType page. Made before that page was ever saved, it waits in main and goes
+  in with the editor's first save.
 
 ## A button on a bar message
 
