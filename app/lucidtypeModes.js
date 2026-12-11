@@ -72,6 +72,9 @@ const TEXT = Object.freeze({
   pasteNoAccessibility: 'To paste, allow Bedrock Panel in Privacy & Security → Accessibility. Text is on clipboard.',
   pasteNoUinput: 'Can\'t paste: no /dev/uinput access (see the Linux setup guide). Text is on the clipboard.',
   pasteFailed: 'Couldn\'t paste. The text is on the clipboard.',
+  // Shown as a system notification: the bar itself is what failed to open (room #1534).
+  barFailedTitle: "Bedrock Panel: dictation didn't start",
+  barFailed: "The recording bar couldn't open, so nothing was recorded. Press the dictation hotkey to try again.",
 });
 
 // Timings and sizes, copied as-is from LucidType v0.3.0 (#860 [D] items).

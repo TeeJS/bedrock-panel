@@ -2581,11 +2581,12 @@ function lucidTrayItemsSafe() {
   } catch (e) { return []; }
 }
 // Hands-free controller + recording bar, created once lucidDictation exists.
-function setupLucidHandsfree() {
-  if (!lucidDictation || lucidHandsfree) return;
+// Builds the recording bar host. Returns null (and logs) if it can't; the caller retries on the
+// next hands-free start, so a one-off failure doesn't disable hands-free until a restart.
+function createLucidBar() {
   try {
     const { createBarWindow } = require('./lucidtypeBarWindow');
-    lucidBar = createBarWindow({
+    return createBarWindow({
       preload: path.join(__dirname, 'lucidtype-bar-preload.js'),
       url: 'file://' + path.join(__dirname, 'lucidtype-bar.html').replace(/\\/g, '/'),
       activeDisplay: lucidBarDisplay,
@@ -2595,15 +2596,36 @@ function setupLucidHandsfree() {
       noActivate: win => { try { return require('./macNoActivate').preventActivation(win); } catch (e) { return false; } },
       log: msg => console.log('[lucidtype] recording bar: ' + msg),
     });
-  } catch (e) { console.log('[lucidtype] recording bar unavailable: ' + e.message); lucidBar = null; }
-  const noBar = { show() {}, setState() {}, setLevel() {}, hide() {} };
+  } catch (e) { console.log('[lucidtype] recording bar unavailable: ' + e.message); return null; }
+}
+function setupLucidHandsfree() {
+  if (!lucidDictation || lucidHandsfree) return;
+  lucidBar = createLucidBar();
+  // Fail closed (room #1534): there is no invisible stand-in bar. If the bar can't be built or
+  // shown, show() says so, the controller records nothing and tells the user, and the next press
+  // tries again.
+  const bar = {
+    show: st => {
+      if (!lucidBar) lucidBar = createLucidBar();
+      return lucidBar ? lucidBar.show(st) : false;
+    },
+    setState: st => { if (lucidBar) lucidBar.setState(st); },
+    setLevel: v => { if (lucidBar) lucidBar.setLevel(v); },
+    hide: () => { if (lucidBar) lucidBar.hide(); },
+  };
   lucidHandsfree = createHandsfree({
     settings: lucidHandsfreeSettings,
     endpoints: () => lucidtypeVoiceEndpoints(),
     capture: lucidDictation,
     transform: lucidRunTransform,
     paste: pasteAtCursor,
-    bar: lucidBar || noBar,
+    bar,
+    onBarFailed: () => {
+      if (notifyUser(LTM.TEXT.barFailedTitle, LTM.TEXT.barFailed)) return;
+      // No system notifications here: the tray tooltip is the one place left to say it.
+      console.log('[lucidtype] could not show the bar-failure notice; using the tray tooltip');
+      try { if (tray) tray.setToolTip('Bedrock Panel — ' + LTM.TEXT.barFailed); } catch (e) {}
+    },
     look: () => effectiveTheme(lucidtypeGrid()),
     onActive: on => setLucidTrayRecording(on),
     log: msg => console.log('[lucidtype] ' + msg),
