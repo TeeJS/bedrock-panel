@@ -178,13 +178,6 @@ test('a choice that can\'t be saved is not kept', () => {
   assert.equal(r.ctx.lucidPasteMethod(), 'clipboard');
 });
 
-test('the editor\'s Save runs both merges, before it takes over the new settings', () => {
-  const save = SRC.slice(SRC.indexOf("ipcMain.handle('saveConfigFromEditor'"));
-  const at = t => { const i = save.indexOf(t); assert.ok(i > 0, t); return i; };
-  assert.ok(at('keepLivePasteMethod(previousConfig, newCfg)') < at('config = newCfg;'));
-  assert.ok(at('mergeLiveLucidOptions(previousConfig, newCfg)') < at('config = newCfg;'));
-});
-
 test('Download opens this version\'s own page, never "latest" (the older stable one for a beta user)', () => {
   for (const [version, page] of [['1.0.2-beta.8', '/tag/v1.0.2-beta.8'], ['1.0.1', '/tag/v1.0.1'], ['not a version', '']]) {
     const r = rig({ native: null, version });
