@@ -62,6 +62,8 @@ static int failSource = 0, failDown = 0, failUp = 0, noLayout = 0, noLayoutData 
 static const char *layoutName = "us";
 static NSMutableArray *calls;   // the log, in call order
 
+// An object's id for the log, or null (one ObjC type, so the conditional needs no cross-class casts).
+static id kid(const void *p) { kh_obj *o = kh_ours(p); return o ? (id)@(o->id) : (id)[NSNull null]; }
 static void rec(NSDictionary *d) { if (!calls) calls = [NSMutableArray array]; [calls addObject:d]; }
 
 // Deterministic layouts: virtual key code -> the character it types unshifted. Only what the tests need.
@@ -78,23 +80,23 @@ static const kh_key AZERTY[] = {
 
 CGEventSourceRef kh_CGEventSourceCreate(CGEventSourceStateID state) {
   void *o = failSource ? NULL : kh_new(KH_SOURCE);
-  rec(@{ @"call": @"CGEventSourceCreate", @"state": @(state), @"id": o ? @(((kh_obj *)o)->id) : [NSNull null] });
+  rec(@{ @"call": @"CGEventSourceCreate", @"state": @(state), @"id": kid(o) });
   return (CGEventSourceRef)o;
 }
 CGEventRef kh_CGEventCreateKeyboardEvent(CGEventSourceRef source, CGKeyCode key, bool down) {
   kh_obj *s = kh_ours(source);
   void *o = (down ? failDown : failUp) ? NULL : kh_new(KH_EVENT);
-  rec(@{ @"call": @"CGEventCreateKeyboardEvent", @"source": s ? @(s->id) : [NSNull null], @"sourceIsFake": @(s != NULL),
-         @"key": @(key), @"down": @(down), @"id": o ? @(((kh_obj *)o)->id) : [NSNull null] });
+  rec(@{ @"call": @"CGEventCreateKeyboardEvent", @"source": kid(s), @"sourceIsFake": @(s != NULL),
+         @"key": @(key), @"down": @(down), @"id": kid(o) });
   return (CGEventRef)o;
 }
 void kh_CGEventSetFlags(CGEventRef event, CGEventFlags flags) {
   kh_obj *e = kh_ours(event);
-  rec(@{ @"call": @"CGEventSetFlags", @"id": e ? @(e->id) : [NSNull null], @"flags": @((unsigned long long)flags) });
+  rec(@{ @"call": @"CGEventSetFlags", @"id": kid(e), @"flags": @((unsigned long long)flags) });
 }
 void kh_CGEventPost(CGEventTapLocation tap, CGEventRef event) {
   kh_obj *e = kh_ours(event);
-  rec(@{ @"call": @"CGEventPost", @"tap": @(tap), @"id": e ? @(e->id) : [NSNull null] });
+  rec(@{ @"call": @"CGEventPost", @"tap": @(tap), @"id": kid(e) });
 }
 void kh_CFRelease(CFTypeRef cf) {
   kh_obj *o = kh_ours(cf);
@@ -104,14 +106,14 @@ void kh_CFRelease(CFTypeRef cf) {
 }
 TISInputSourceRef kh_TISCopyCurrentASCIICapableKeyboardInputSource(void) {
   void *o = noLayout ? NULL : kh_new(KH_TIS);
-  rec(@{ @"call": @"TISCopyCurrentASCIICapableKeyboardInputSource", @"id": o ? @(((kh_obj *)o)->id) : [NSNull null] });
+  rec(@{ @"call": @"TISCopyCurrentASCIICapableKeyboardInputSource", @"id": kid(o) });
   return (TISInputSourceRef)o;
 }
 void *kh_TISGetInputSourceProperty(TISInputSourceRef src, CFStringRef key) {
   kh_obj *s = kh_ours(src);
   BOOL layoutKey = key == kTISPropertyUnicodeKeyLayoutData;
   void *o = (noLayoutData || !s || !layoutKey) ? NULL : kh_new(KH_DATA);
-  rec(@{ @"call": @"TISGetInputSourceProperty", @"source": s ? @(s->id) : [NSNull null], @"layoutKey": @(layoutKey) });
+  rec(@{ @"call": @"TISGetInputSourceProperty", @"source": kid(s), @"layoutKey": @(layoutKey) });
   return o;   // "Get" rule: not owned by the caller, so it must never be released
 }
 const UInt8 *kh_CFDataGetBytePtr(CFDataRef data) {
