@@ -102,6 +102,9 @@ static napi_value Request(napi_env env, napi_callback_info info) {
 // Ctrl+Cmd+C that copied nothing). 0x09 is kVK_ANSI_V.
 static napi_value PasteCmdV(napi_env env, napi_callback_info info) {
   CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStatePrivate);
+  // NULL is a valid source for CGEventCreateKeyboardEvent (the default one), so a failed private source
+  // must stop here: falling back would mix in the user's held keys, the thing the private source prevents.
+  if (!src) return boolean(env, NO);
   CGEventRef down = CGEventCreateKeyboardEvent(src, (CGKeyCode)0x09, true);
   CGEventRef up = CGEventCreateKeyboardEvent(src, (CGKeyCode)0x09, false);
   BOOL ok = down && up;
@@ -186,6 +189,7 @@ static napi_value KeyCombo(napi_env env, napi_callback_info info) {
   int code = keyFor(key);
   if (code < 0) return str(env, @"unknown-key");
   CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStatePrivate);
+  if (!src) return str(env, @"failed");   // never fall back to the default source (see PasteCmdV)
   CGEventRef down = CGEventCreateKeyboardEvent(src, (CGKeyCode)code, true);
   CGEventRef up = CGEventCreateKeyboardEvent(src, (CGKeyCode)code, false);
   BOOL ok = down && up;
