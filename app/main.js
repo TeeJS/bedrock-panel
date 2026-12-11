@@ -4317,8 +4317,7 @@ function createTray() {
   try {
     img = nativeImage.createFromBuffer(fs.readFileSync(path.join(__dirname, 'icon.png')));
     if (process.platform === 'darwin') {
-      img = img.resize({ width: 18, height: 18 });   // macOS menu bar wants a small icon — the raw 256px app logo rendered as an oversized blob by the notch
-      img.setTemplateImage(true);                      // monochrome menu-bar glyph that adapts to light/dark (macOS HIG)
+      img = require('./macTrayIcon').macTrayIcon(nativeImage, img);   // small, and a shape that adapts to a light or dark menu bar
     }
   } catch (e) { img = nativeImage.createEmpty(); }
   trayImgNormal = img;
