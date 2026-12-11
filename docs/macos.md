@@ -82,6 +82,30 @@ tccutil reset ListenEvent com.teejs.bedrockpanel; tccutil reset Accessibility co
 (`Microphone`, `ScreenCapture`, `AppleEvents`, or `All` work the same way; use `com.apple.Terminal`
 for `npm start` runs.)
 
+## 3a. Pasting dictated text: the Pasting window
+
+LucidType's hands-free dictation pastes at your cursor by pressing ⌘V for you, and macOS has to
+allow that. You never have to look for the setting: a small **Pasting** window opens by itself
+when a paste was blocked or when you switch a hands-free mode on without the permission, and
+macOS's own page opens beside it. You can also open it from the recording bar's **Set up
+pasting…** button or from the **Pasting** line under the LucidType page's **Hotkeys** in the editor.
+
+The window has one choice, for all your hands-free dictation, saved right away:
+
+- **Paste for me** — Bedrock Panel presses ⌘V. The window lists the exact steps for your macOS
+  version and shows a live status that turns to **✓ Allowed** on its own once you allow it. On
+  newer macOS you choose the apps Bedrock Panel may paste into; set each one to **At Any Time**
+  (with **Ask First**, macOS asks at every paste, and one "No" blocks that app). **Add apps…** takes
+  you back to add another.
+- **Clipboard only (press ⌘V yourself)** — no permission needed. Your text goes on the clipboard
+  and you press ⌘V.
+
+Whatever happens, the text is put on the clipboard first and stays there, so a blocked paste never
+loses what you said; the recording bar says why and what to press.
+
+Paste tiles and macro keys use the same check but are stricter: they never prompt, and they stop
+with a clear message rather than half-run when macOS doesn't allow the keystroke.
+
 ## 4. Reserved Display: keep other windows off the panel
 
 macOS opens an app's new windows on the *active* display — the one you clicked last — and will
