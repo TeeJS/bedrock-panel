@@ -5047,6 +5047,7 @@ app.whenReady().then(async () => {
       selectedSttModel: v.linuxSttModel || (installer.installedSttModels()[0] || ''),
       sttCatalog: cat.sttModels(),
       running: linuxSpeech.isReady(),
+      starting: linuxSpeech.isStarting(),
       serving: linuxSpeech.servingHalves(),
       usingExistingServer: linuxSpeech.deferredToExisting(),
       failure: linuxSpeech.failure(),
@@ -5085,6 +5086,14 @@ app.whenReady().then(async () => {
     applyLinuxSpeech();
     return ok;
   }
+  // "Try again" after the helper failed or stopped unexpectedly: an explicit restart, never automatic.
+  // stop() clears the failure; applyLinuxSpeech() starts it only if the settings still want it.
+  ipcMain.handle('retryLinuxSpeech', (e) => {
+    if (!isFrom(e, configWin) || process.platform !== 'linux') return { ok: false };
+    linuxSpeech.stop();
+    applyLinuxSpeech();
+    return { ok: true };
+  });
   ipcMain.handle('installLinuxSpeechVoice', (e, voiceId) => runLinuxSpeechInstall(e, voiceId, (id, cb) => speechInstaller().install(id, cb), 'linuxVoice', 'voice'));
   // Listening is its own download and its own button: someone who only wants a voice should not be
   // made to fetch a recognition model, or the reverse.

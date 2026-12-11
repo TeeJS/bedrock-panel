@@ -5413,7 +5413,7 @@ ${IS_MAC ? `
         <select id="ttsLinuxStt" style="flex:1"></select>
         <button id="ttsLinuxSttInstall" type="button" title="Download this recognition model and the listening engine">Set up</button>
         <button id="ttsLinuxSttRemove" type="button" title="Delete this model from this computer">Remove</button></div>
-      <div class="row"><label>Status</label><span id="ttsLinuxStatus" class="hint" style="margin:0">checking…</span></div>
+      <div class="row"><label>Status</label><span id="ttsLinuxStatus" class="hint" style="margin:0">checking…</span><button id="ttsLinuxRetry" style="display:none;margin-left:10px">Try again</button></div>
       <details class="hint"><summary>The built-in engine speaks and listens on this computer with nothing to install and no GPU — pick a voice and a language, press Set up on each, and it downloads about 140 MB in total the first time.</summary> It runs as local speech servers on 127.0.0.1:10200 (speaking) and :10300 (listening), the Wyoming protocol, so anything else on this machine that speaks Wyoming (Home Assistant, for one) can use it too. Every voice offered is public domain, CC0, CC BY or MIT, and so are the recognition models. The two halves are separate downloads: take one, the other, or both. <b>Pick the many-languages model if you listen to anything but English</b> — <b>Live Translate needs it</b>, because an English-only model does not fail on foreign speech, it invents English from the sounds. If you already run your own Piper or Whisper on those ports, yours is used and this engine stays out of its way.</details>
 ` : ''}${IS_MAC ? `
       <p class="sectitle">Speech engine</p>
@@ -6645,6 +6645,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           if (first) saveVoice('linuxVoice', first.id);
           fillVoices();
         };
+        let linuxSpeechPolls = 0;
         const renderLinuxSpeech = () => configApi.getLinuxSpeechStatus().then(st => {
           if (!st || !st.supported || busy) return;
           const installed = st.installedVoices || [];
@@ -6665,11 +6666,26 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           const what = serving.length
             ? serving.map(h => h === 'tts' ? 'speaking on ' + st.endpoint.port : 'listening on ' + st.sttEndpoint.port).join(' and ')
             : '';
-          statusEl.textContent = st.failure ? 'Not working: ' + st.failure
+          statusEl.textContent = st.failure ? 'Not working: ' + st.failure + '.'
             : st.usingExistingServer ? 'Using the Wyoming server already running on this computer.'
             : st.running ? 'Running — ' + what + '.'
+            : st.starting ? 'Starting…'
             : (installed.length || sttHave.length) ? 'Installed, not running. It starts when the engine above is set to use it.'
             : 'Not installed. Pick a voice or a language and press Set up.';
+          // A failure stays until someone retries (nothing restarts the helper on its own), so the
+          // retry is offered right next to the reason.
+          const retryBtn = document.getElementById('ttsLinuxRetry');
+          retryBtn.style.display = st.failure ? '' : 'none';
+          retryBtn.disabled = false;
+          retryBtn.onclick = () => {
+            retryBtn.disabled = true;
+            statusEl.textContent = 'Starting…';
+            linuxSpeechPolls = 0;
+            Promise.resolve(configApi.retryLinuxSpeech && configApi.retryLinuxSpeech()).catch(() => {}).then(renderLinuxSpeech);
+          };
+          // Starting takes a moment (a voice loads): look again a few times, then stop looking.
+          if (st.starting && linuxSpeechPolls < 15) { linuxSpeechPolls++; setTimeout(renderLinuxSpeech, 1000); }
+          else if (!st.starting) linuxSpeechPolls = 0;
         }).catch(() => {});
         document.getElementById('ttsLinuxSamples').onclick = e => {
           e.preventDefault();

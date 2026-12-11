@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   rescanMacVoices() { return ipcRenderer.invoke('rescanMacVoices'); },
   // Linux built-in speech engine: what is installed, downloading a voice, and progress while it runs
   getLinuxSpeechStatus() { return ipcRenderer.invoke('getLinuxSpeechStatus'); },
+  retryLinuxSpeech() { return ipcRenderer.invoke('retryLinuxSpeech'); },          // Linux: explicit restart after a failure
   installLinuxSpeechVoice(id) { return ipcRenderer.invoke('installLinuxSpeechVoice', id); },
   cancelLinuxSpeechInstall() { return ipcRenderer.invoke('cancelLinuxSpeechInstall'); },
   removeLinuxSpeechVoice(id) { return ipcRenderer.invoke('removeLinuxSpeechVoice', id); },

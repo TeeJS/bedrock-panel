@@ -117,7 +117,16 @@ function createLinuxSpeech(options) {
   let ready = false;      // at least one half is being served by us
   let serving = [];       // which halves: 'tts', 'stt'
   let deferred = false;   // something else already serves the port, and it wins
-  let failed = null;
+  let failed = null;       // why the helper is not working; kept until an explicit retry, reinstall or config change
+
+  // Lifecycle (no automatic restarts, ever):
+  //   start() with nothing running and no failure    -> spawns; 'ready …' on stdout means serving
+  //   exit 3                                         -> deferred (someone else's server wins; not a failure)
+  //   exit 2, a spawn error, or ANY other exit we did not ask for (before or after ready, incl. a signal)
+  //                                                  -> failed, with the code or signal, until stop() or retry()
+  //   stop()                                         -> intentional: kills the child, clears the failure
+  // Events from a child that has since been stopped or replaced are ignored, so a late exit from an old
+  // helper can never mark a new one failed or stopped.
 
   const paths = layout(baseDir);
 
@@ -131,11 +140,17 @@ function createLinuxSpeech(options) {
     return !!(exists(paths.sttBinary) && sttModelDir(baseDir, model, readdir, exists));
   }
 
+  /**
+   * Intentional stop. Also clears a failure: callers stop() before an explicit change (a voice or model
+   * installed or removed, the voice switched, the engine turned off), and that change is the retry.
+   */
   function stop() {
+    failed = null;
     if (!child) return;
-    try { child.stdin.end(); } catch (e) {}
-    try { child.kill(); } catch (e) {}
-    child = null; ready = false; serving = [];
+    const old = child;
+    child = null; ready = false; serving = [];   // first, so the old child's own exit is recognised as stale
+    try { old.stdin.end(); } catch (e) {}
+    try { old.kill(); } catch (e) {}
   }
 
   /**
@@ -176,9 +191,12 @@ function createLinuxSpeech(options) {
     }
     child = proc;
     deferred = false;
+    // Only the current child may change the state (see the lifecycle note above).
+    const current = () => child === proc;
 
     let out = '';
     if (proc.stdout) proc.stdout.on('data', buf => {
+      if (!current()) return;
       out += String(buf);
       let i;
       while ((i = out.indexOf('\n')) >= 0) {
@@ -193,21 +211,32 @@ function createLinuxSpeech(options) {
         }
       }
     });
-    if (proc.stderr) proc.stderr.on('data', buf => log('speech: ' + String(buf).trim()));
-    proc.on('error', e => { failed = String(e && e.message); log('built-in speech unavailable — ' + failed); child = null; ready = false; serving = []; });
-    proc.on('exit', code => {
+    if (proc.stderr) proc.stderr.on('data', buf => { if (current()) log('speech: ' + String(buf).trim()); });
+    proc.on('error', e => {
+      if (!current()) return;
+      // 'error' also fires when a kill or a stdin write fails, which says nothing about the process having
+      // exited (its 'exit' still comes). Only a process that never got a pid is known to be gone.
+      if (proc.pid !== undefined) { log('speech helper error while running: ' + String(e && e.message)); return; }
+      failed = String(e && e.message); log('built-in speech unavailable — ' + failed); child = null; ready = false; serving = [];
+    });
+    proc.on('exit', (code, signal) => {
+      if (!current()) return;      // we stopped or replaced it: intentional, not a failure
+      const wasReady = ready;
       child = null; ready = false; serving = [];
       // 3 is the helper finding the port already served. That is someone's own Wyoming server and it
       // wins — the app points at the same host and port regardless, so speech still works.
       if (code === 3) {
         deferred = true;
         log('another Wyoming server already serves these ports on ' + HOST + ' — using it instead of starting ours');
-      } else if (code === 2) {
-        failed = 'the speech helper refused to start (exit 2)';
-        log('built-in speech unavailable — ' + failed);
-      } else if (code !== 0 && code !== null) {
-        log('speech helper exited (' + code + ')');
+        return;
       }
+      // Anything else we did not ask for is a failure, reported as what happened (code or signal), not
+      // guessed at. It stays until an explicit retry or change; nothing restarts it on its own.
+      const how = code !== null && code !== undefined ? 'exit ' + code : 'signal ' + (signal || 'unknown');
+      failed = code === 2 ? 'the speech helper refused to start (exit 2)'
+        : wasReady ? 'the speech helper stopped unexpectedly (' + how + ')'
+        : 'the speech helper stopped while starting (' + how + ')';
+      log('built-in speech unavailable — ' + failed);
     });
   }
 
@@ -225,6 +254,8 @@ function createLinuxSpeech(options) {
     /** Serving now, either because we started it or because someone else's server already was. */
     available() { return (ready || deferred) && !failed; },
     isReady() { return ready; },
+    /** A helper is running but has not said 'ready' yet. */
+    isStarting() { return !!child && !ready; },
     deferredToExisting() { return deferred; },
     failure() { return failed; },
   };
