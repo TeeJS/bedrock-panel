@@ -2618,7 +2618,7 @@ function lucidStateForPanel() {
   const ep = lucidtypeVoiceEndpoints();
   const s = lucidtypeSettings();
   return { dictating: !!st.dictating, transcript: st.transcript || '', seq: st.seq || 0,
-    notice: st.notice || '', noticeLevel: st.noticeLevel || '',
+    notice: st.notice || '', noticeLevel: st.noticeLevel || '', noticeAction: st.noticeAction || '',
     review: st.review || { active: false }, rewriteMode: s.rewriteMode || 'professional',
     sttHost: ep.sttHost, sttPort: ep.sttPort, mic: s.micDevice || '', micDef: audioDefaults().micLabel };
 }
@@ -3697,6 +3697,19 @@ function createWelcomeWindow() {
   welcomeWin.on('closed', () => { welcomeWin = null; });
 }
 
+// Settings tabs a message may open directly (T.J.'s rule: take the user to the setting,
+// never tell them where it is). Each id is a tab in config.js's settings view.
+const OPENABLE_SETTINGS_TABS = ['ttsstt'];
+// Opens (or raises) the editor on one Settings tab. False for an id that isn't allowlisted.
+function openSettingsTab(tab) {
+  if (!OPENABLE_SETTINGS_TABS.includes(tab)) return false;
+  openConfigWindow();
+  const wc = configWin && !configWin.isDestroyed() ? configWin.webContents : null;
+  if (!wc) return false;
+  const go = () => { try { wc.send('openSettingsTab', tab); } catch (e) {} };
+  if (wc.isLoading()) wc.once('did-finish-load', go); else go();
+  return true;
+}
 function openConfigWindow() {
   if (configWin && !configWin.isDestroyed()) { configWin.show(); configWin.focus(); return; }
   const wa = screen.getPrimaryDisplay().workArea;   // full usable screen height (minus taskbar)
@@ -4437,6 +4450,7 @@ app.whenReady().then(async () => {
       onLucidApply: lucidApply, onLucidEdit: onLucidEditRequest, onLucidSetMic: onLucidSetMicRequest,
       onLucidCleanup: onLucidCleanupRequest, onLucidRewrite: onLucidRewriteRequest,
       onLucidReview: onLucidReviewRequest, onLucidSetMode: onLucidSetModeRequest,
+      onLucidOpenSetting: tab => ({ ok: openSettingsTab(String(tab || '')) }),
       getShortcuts: keyboardShortcutsSnapshot,
       getPages: pagesSnapshot, onGoto: gotoPageFromMenu,
       discordApp: discordAppHost,

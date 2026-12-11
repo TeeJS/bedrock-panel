@@ -163,6 +163,16 @@ Visual Studio 2022 C++ build tools and a working Python/node-gyp setup. See
 - Keep user-visible docs synchronized with behavior. Do not copy stale path claims from docs;
   for example, both connector implementations currently live under `src/`.
 
+## Rule: take the user to the setting (T.J., 2026-12-10)
+
+Users never have to go looking for a setting. Any user-facing text that names a setting, ours or
+the OS's, comes with a button or link that opens it: our own Settings on the right tab (`openSettingsTab`
+in `app/main.js`), and OS pages through their deep links (macOS `x-apple.systempreferences:`, Windows
+`ms-settings:`, KDE's shortcut settings). Written directions like "go to Settings → …" are never
+the fix. If the OS can't open the exact spot, raise it with T.J. before shipping. Privileged fixes run
+through the OS's own authentication prompt, never a terminal command for the user. Reviews check every
+new or changed user-facing string for this.
+
 ## Change Guidelines
 
 - When adding or changing IPC, update the owning renderer, its preload allowlist, and the
