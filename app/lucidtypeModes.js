@@ -73,6 +73,9 @@ const TEXT = Object.freeze({
   clipboardReady: 'Your text is on the clipboard. Press ⌘V to paste it.',
   pasteNoUinput: 'Can\'t paste: no /dev/uinput access (see the Linux setup guide). Text is on the clipboard.',
   pasteFailed: 'Couldn\'t paste. The text is on the clipboard.',
+  // Shown as a system notification: the bar itself is what failed to open (room #1534).
+  barFailedTitle: "Bedrock Panel: dictation didn't start",
+  barFailed: "The recording bar couldn't open, so nothing was recorded. Press the dictation hotkey to try again.",
 });
 
 // A button beside a message on the bar, for a message the user can do something about: { id, label }.

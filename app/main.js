@@ -2652,12 +2652,12 @@ function lucidTrayItemsSafe() {
   } catch (e) { return []; }
 }
 // Hands-free controller + recording bar, created once lucidDictation exists.
-function setupLucidHandsfree() {
-  if (!lucidDictation || lucidHandsfree) return;
-  try { setupMacPaste(); } catch (e) { console.log('[lucidtype] Mac pasting setup unavailable: ' + e.message); }
+// Builds the recording bar host. Returns null (and logs) if it can't; the caller retries on the
+// next hands-free start, so a one-off failure doesn't disable hands-free until a restart.
+function createLucidBar() {
   try {
     const { createBarWindow } = require('./lucidtypeBarWindow');
-    lucidBar = createBarWindow({
+    return createBarWindow({
       preload: path.join(__dirname, 'lucidtype-bar-preload.js'),
       url: 'file://' + path.join(__dirname, 'lucidtype-bar.html').replace(/\\/g, '/'),
       activeDisplay: lucidBarDisplay,
@@ -2667,8 +2667,24 @@ function setupLucidHandsfree() {
       noActivate: win => { try { return require('./macNoActivate').preventActivation(win); } catch (e) { return false; } },
       log: msg => console.log('[lucidtype] recording bar: ' + msg),
     });
-  } catch (e) { console.log('[lucidtype] recording bar unavailable: ' + e.message); lucidBar = null; }
-  const noBar = { show() {}, setState() {}, setLevel() {}, hide() {} };
+  } catch (e) { console.log('[lucidtype] recording bar unavailable: ' + e.message); return null; }
+}
+function setupLucidHandsfree() {
+  if (!lucidDictation || lucidHandsfree) return;
+  try { setupMacPaste(); } catch (e) { console.log('[lucidtype] Mac pasting setup unavailable: ' + e.message); }
+  lucidBar = createLucidBar();
+  // Fail closed (room #1534): there is no invisible stand-in bar. If the bar can't be built or
+  // shown, show() says so, the controller records nothing and tells the user, and the next press
+  // tries again.
+  const bar = {
+    show: st => {
+      if (!lucidBar) lucidBar = createLucidBar();
+      return lucidBar ? lucidBar.show(st) : false;
+    },
+    setState: st => { if (lucidBar) lucidBar.setState(st); },
+    setLevel: v => { if (lucidBar) lucidBar.setLevel(v); },
+    hide: () => { if (lucidBar) lucidBar.hide(); },
+  };
   lucidHandsfree = createHandsfree({
     settings: lucidHandsfreeSettings,
     endpoints: () => lucidtypeVoiceEndpoints(),
@@ -2676,7 +2692,21 @@ function setupLucidHandsfree() {
     transform: lucidRunTransform,
     paste: pasteAtCursor,
     onMessageAction: onLucidMessageAction,
-    bar: lucidBar || noBar,
+    bar,
+    // A notification, or an app dialog when one can't be shown (lucidtypeBarNotice.js).
+    onBarFailed: require('./lucidtypeBarNotice').createBarFailureNotice({
+      notify: onFailed => {
+        if (!Notification.isSupported()) return false;
+        const n = new Notification({ title: LTM.TEXT.barFailedTitle, body: LTM.TEXT.barFailed, silent: true });
+        n.on('failed', (_e, err) => onFailed(String(err)));   // Windows reports a toast it couldn't show
+        n.show();
+        return true;
+      },
+      showDialog: () => dialog.showMessageBox({ type: 'warning', title: 'Bedrock Panel',
+        message: LTM.TEXT.barFailedTitle, detail: LTM.TEXT.barFailed, buttons: ['OK'], noLink: true }),
+      log: msg => console.log('[lucidtype] ' + msg),
+      dialogOnly: process.platform === 'darwin',
+    }),
     look: () => effectiveTheme(lucidtypeGrid()),
     onActive: on => { setLucidTrayRecording(on); if (!on) offerPasteSetup(); },
     log: msg => console.log('[lucidtype] ' + msg),

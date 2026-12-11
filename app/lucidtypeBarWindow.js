@@ -49,12 +49,19 @@ function barFractions(display, rect) {
   return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
 }
 
-function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onAction, noActivate, log }) {
+function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onAction, noActivate, log, loadTimeoutMs, setTimeout: setT, clearTimeout: clearT }) {
   const say = log || (() => {});
+  const startTimer = setT || setTimeout, stopTimer = clearT || clearTimeout;
+  const LOAD_LIMIT = loadTimeoutMs || 5000;
   let win = null;
   let open = false;
   let loaded = false;
   let waitShow = null;        // a show() that arrived before the page finished loading
+  // show() reports whether the bar really opened: true/false at once, or a Promise<boolean> that
+  // settles when the page has loaded (or failed to). The hands-free controller starts recording
+  // only after a true (fail closed: never an invisible recording).
+  let waitResolve = null;     // settles the pending show()'s promise
+  let loadTimer = null;
   let noActivated = false;    // the darwin no-activate call is made once
   let dragTimer = null;
   let grab = null;            // cursor offset from the window's top-left, while dragging
@@ -62,6 +69,22 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
   function display() {
     try { return (activeDisplay && activeDisplay()) || screen.getPrimaryDisplay(); }
     catch (e) { return screen.getPrimaryDisplay(); }
+  }
+
+  // Settle a pending show() once.
+  function settle(ok) {
+    if (loadTimer) { stopTimer(loadTimer); loadTimer = null; }
+    const r = waitResolve; waitResolve = null;
+    if (r) r(ok);
+  }
+  // A window whose page didn't load is thrown away, so the next show() builds a fresh one.
+  function discard(why) {
+    say(why + ' — the bar window is discarded; the next attempt builds a new one');
+    waitShow = null;
+    settle(false);
+    const w = win;
+    win = null; open = false; loaded = false;
+    if (w) { try { if (!w.isDestroyed()) w.destroy(); } catch (e) {} }
   }
 
   function ensureWin() {
@@ -80,11 +103,14 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
       opts.acceptFirstMouse = true;
     }
     win = new BrowserWindow(opts);
+    // Events from a window that was discarded (and maybe replaced) must not touch the new one.
+    const me = win;
     win.setAlwaysOnTop(true, 'screen-saver');
     if (process.platform === 'darwin') {
       try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) {}
     }
     win.webContents.on('did-finish-load', () => {
+      if (win !== me) return;
       loaded = true;
       // The bar is a sandboxed page, so the shared names, texts and sizes (the one
       // source: app/lucidtypeModes.js) cross over once, here. A JSON copy: IPC can't
@@ -93,14 +119,21 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
         const m = require('./lucidtypeModes');
         win.webContents.send('lucid-bar-modes', JSON.parse(JSON.stringify({ TEXT: m.TEXT, STYLES: m.STYLES, BAR: m.BAR })));
       } catch (e) { say('mode copy failed: ' + e.message); }
-      if (waitShow) { const st = waitShow; waitShow = null; finishShow(st); }
+      if (waitShow) { const st = waitShow; waitShow = null; settle(finishShow(st)); }
     });
-    win.webContents.on('did-fail-load', (_e, code, desc) => say('page load failed: ' + code + ' ' + desc));
+    win.webContents.on('did-fail-load', (_e, code, desc, _url, isMainFrame) => {
+      if (win !== me) return;
+      say('page load failed: ' + code + ' ' + desc);
+      // -3 (ERR_ABORTED) is a navigation being replaced, not a failure; subframes don't matter.
+      if (code !== -3 && isMainFrame !== false && !loaded) discard('page load failed');
+    });
     win.webContents.on('ipc-message', (_e, channel, data) => {
       if (channel === 'lucid-bar-action') routeAction(data);
     });
     win.on('closed', () => {
+      if (win !== me) return;
       stopDrag(false);
+      settle(false);
       win = null; open = false; loaded = false; waitShow = null;
       noActivated = false;    // a recreated window needs the darwin no-activate call again
     });
@@ -108,8 +141,9 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
     return win;
   }
 
+  // Returns whether the bar is now showing.
   function finishShow(state) {
-    if (!win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed()) return false;
     try {
       const pos = getPos ? validBarPos(getPos()) : null;
       const [bw, bh] = win.getSize();
@@ -123,13 +157,22 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
       win.setAlwaysOnTop(true, 'screen-saver');
       open = true;
       win.webContents.send('lucid-bar-state', state);
-    } catch (e) { say('show failed: ' + e.message); }
+      return true;
+    } catch (e) { say('show failed: ' + e.message); open = false; return false; }
   }
 
   function show(state) {
-    const w = ensureWin();
-    if (loaded) finishShow(state);
-    else waitShow = state;    // delivered from did-finish-load
+    let w;
+    try { w = ensureWin(); }
+    catch (e) { discard('window creation failed: ' + e.message); return false; }
+    if (!w) return false;
+    if (loaded) return finishShow(state);
+    waitShow = state;         // delivered from did-finish-load
+    settle(false);            // an older pending show() is superseded
+    return new Promise(res => {
+      waitResolve = res;
+      loadTimer = startTimer(() => { loadTimer = null; if (!loaded) discard('page did not load within ' + LOAD_LIMIT + ' ms'); }, LOAD_LIMIT);
+    });
   }
 
   function setState(state) {
@@ -148,6 +191,7 @@ function createBarWindow({ preload, url, activeDisplay, getPos, savePos, onActio
   function hide() {
     stopDrag(false);
     waitShow = null;          // a hide before the page loaded must not reopen the bar on load
+    settle(false);            // ...and a pending show() did not open it
     if (win && !win.isDestroyed() && open) { try { win.hide(); } catch (e) {} }
     open = false;
   }

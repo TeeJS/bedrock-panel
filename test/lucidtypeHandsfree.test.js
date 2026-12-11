@@ -12,6 +12,7 @@ function rig(over) {
   let cb = null, stopResolve = null;
   const capture = {
     busy: false,
+    canStartSession() { return !this.busy; },
     startSession(c) { if (this.busy) return false; cb = c; return true; },
     stopSession() { return new Promise(res => { stopResolve = res; }); },
     cancelSession() { calls.cancelled = (calls.cancelled || 0) + 1; },

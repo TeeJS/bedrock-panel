@@ -357,6 +357,7 @@ function createLucidDictation(deps) {
   }
 
   return { startSession, stopSession, cancelSession, onLevel, hasSession: () => !!session,
+    canStartSession: () => !dictating && !session,   // the hands-free controller asks before opening the bar
     ensureWindow, ownsSender, onUtterance, onCaptureStatus, start, stop, toggle, state, setTranscript, currentText, isDictating: () => dictating,
     runCleanup, runRewrite, refineReview, applyReview, cancelReview };
 }

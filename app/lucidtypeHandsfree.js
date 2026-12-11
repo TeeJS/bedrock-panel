@@ -13,12 +13,15 @@
 // deps: {
 //   settings()    -> { mode: 'raw'|'polished', finish, style, customAvailable }
 //   endpoints()   -> { sttHost, sttPort }
-//   capture       -> lucidDictation: startSession(cb) -> bool, stopSession() -> Promise, cancelSession()
+//   capture       -> lucidDictation: startSession(cb) -> bool, stopSession() -> Promise, cancelSession(),
+//                    canStartSession() -> bool (optional: busy check before the bar opens)
 //   transform({ kind, mode, text }) -> Promise<string>      (the page's cleanup/rewrite AI call)
 //   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly, quiet }>  (reason: 'accessibility'|'not-listed'|'no-addon'|'check-failed'|'uinput'|'unavailable'|'error';
 //                    app: the app's name, for 'not-listed'; clipboardOnly: ok, but the user presses Cmd+V themselves;
 //                    quiet: not ok, but the user was told so a moment ago)
-//   bar           -> { show(state), setState(state), setLevel(v), hide() }
+//   bar           -> { show(state) -> true|false|Promise<bool>, setState(state), setLevel(v), hide() }
+//                    show reports whether the bar really opened (false/throw = it couldn't)
+//   onBarFailed() -> optional: tell the user the bar couldn't open (nothing was recorded)
 //   look()        -> { accent, dark }                         (theme for the outline)
 //   onMessageAction(id) -> optional: the button on a bar message was clicked (M.ACTIONS)
 //   onActive(on)  -> optional: the tray's recording indicator
@@ -31,7 +34,7 @@ function createHandsfree(deps) {
   const log = d.log || (() => {});
   const setT = d.setTimeout || setTimeout, clearT = d.clearTimeout || clearTimeout;
 
-  let phase = 'idle';      // idle | recording | stopping | working | message
+  let phase = 'idle';      // idle | opening | recording | stopping | working | message
   let gen = 0;             // bumped by every new session and every cancel: stale async work checks it
   let choice = 'raw', style = 'professional';
   let parts = [];          // transcribed text, in order
@@ -69,8 +72,13 @@ function createHandsfree(deps) {
     msgTimer = setT(() => { if (g === gen && phase === 'message') finish(); }, action ? Math.max(ms, M.LIMITS.ACTION_MS) : ms);
   }
 
+  // Fail closed (room #1534): the bar opens FIRST, and recording starts only once it is really
+  // showing. If it can't open, nothing is recorded and the user is told; the next press tries again.
   function start() {
     const s = d.settings();
+    if (d.capture.canStartSession && !d.capture.canStartSession()) {
+      log('hands-free: capture is busy (page dictation running?) — not starting'); return;
+    }
     gen++;
     parts = []; sttFailed = false; setMessage('');
     // The bar opens on the mode's choice (#13): raw -> Raw; polished -> "When you stop".
@@ -81,7 +89,27 @@ function createHandsfree(deps) {
     noStt = !ep.sttHost || !ep.sttPort;
     if (noStt) setMessage(M.TEXT.noStt, 'error');   // shown at start (#22); recording still opens so X/stop behave the same
     const g = gen;
-    const ok = d.capture.startSession({
+    phase = 'opening';       // presses are ignored until the bar answers
+    let shown;
+    try { shown = d.bar.show(barState()); } catch (e) { log('bar show error: ' + e.message); shown = false; }
+    if (shown && typeof shown.then === 'function') {
+      shown.then(ok => afterBarOpened(g, ok !== false), e => { log('bar show error: ' + (e && e.message)); afterBarOpened(g, false); });
+    } else {
+      afterBarOpened(g, shown !== false);
+    }
+  }
+
+  function afterBarOpened(g, ok) {
+    if (g !== gen || phase !== 'opening') return;   // cancelled while the bar was opening
+    if (!ok) {
+      log('hands-free: the recording bar could not open — not recording');
+      phase = 'idle'; parts = []; setMessage('');
+      try { d.bar.hide(); } catch (e) {}
+      try { if (d.onBarFailed) d.onBarFailed(); } catch (e) { log('bar failure notice error: ' + e.message); }
+      return;
+    }
+    const s = d.settings();
+    const started = d.capture.startSession({
       onText: t => { if (g === gen) parts.push(String(t).trim()); },
       onLevel: v => { if (g === gen && phase === 'recording') { try { d.bar.setLevel(v); } catch (e) {} } },
       onSttError: msg => {
@@ -99,10 +127,16 @@ function createHandsfree(deps) {
       },
       onNotice: text => { if (g === gen && phase === 'recording' && !message) { setMessage(text, 'warn'); push(); } },
     });
-    if (!ok) { log('hands-free: capture is busy (page dictation running?) — not starting'); return; }
+    if (!started) {
+      // Became busy while the bar was opening (page dictation started in between).
+      log('hands-free: capture is busy (page dictation running?) — not starting');
+      phase = 'idle'; parts = []; setMessage('');
+      try { d.bar.hide(); } catch (e) {}
+      return;
+    }
     phase = 'recording';
     log('hands-free: recording (' + (s.mode || 'raw') + ', ' + choice + (choice === 'style' ? ' ' + style : '') + ')');
-    try { d.bar.show(barState()); } catch (e) { log('bar show error: ' + e.message); }
+    push();
     active(true);
   }
 
