@@ -2833,7 +2833,7 @@ function lucidRunTransform({ kind, mode, text }) {
   const s = lucidtypeSettings();
   const systemPrompt = kind === 'rewrite'
     ? lucidRewritePrompt(mode, s)
-    : (String(s.cleanupPrompt || '').trim() || lucidAImod.DEFAULT_CLEANUP_PROMPT);
+    : lucidAImod.cleanupPromptFor(s.cleanupPrompt);
   return lucidAI.transform(systemPrompt, text, {
     useEndpoint: !!s.useEndpoint, endpoint: s.endpoint, endpointKey: s.endpointKey,
     backend: s.aiBackend, model: (s.overrideModel || s.useEndpoint) ? String(s.model || '') : '',

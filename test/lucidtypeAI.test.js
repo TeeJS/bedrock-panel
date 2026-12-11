@@ -5,7 +5,40 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createLucidAI, REWRITE_PRESETS, rewritePromptFor, DEFAULT_CLEANUP_PROMPT } = require('../app/lucidtypeAI');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createLucidAI, REWRITE_PRESETS, rewritePromptFor, DEFAULT_CLEANUP_PROMPT, OLD_CLEANUP_PROMPTS, cleanupPromptFor } = require('../app/lucidtypeAI');
+
+test('the default Cleanup prompt is T.J.\'s 2026-12-11 text, and blank or old-default settings follow it', () => {
+  assert.ok(DEFAULT_CLEANUP_PROMPT.startsWith("Clean up the user's speech-to-text transcription while preserving"));
+  assert.ok(DEFAULT_CLEANUP_PROMPT.endsWith('Output only the corrected text, without preamble, surrounding quotes, or explanation.'));
+  assert.ok(DEFAULT_CLEANUP_PROMPT.includes('"smiley face emoji" → 😊'));
+  assert.ok(DEFAULT_CLEANUP_PROMPT.includes('paragraphs of 2–4 related sentences'));
+  assert.equal(DEFAULT_CLEANUP_PROMPT.split('\n').length, 15);
+  assert.ok(!DEFAULT_CLEANUP_PROMPT.includes('\r'));
+  assert.equal(cleanupPromptFor(''), DEFAULT_CLEANUP_PROMPT);
+  assert.equal(cleanupPromptFor(undefined), DEFAULT_CLEANUP_PROMPT);
+  assert.equal(cleanupPromptFor('   '), DEFAULT_CLEANUP_PROMPT);
+  for (const old of OLD_CLEANUP_PROMPTS) {
+    assert.notEqual(old, DEFAULT_CLEANUP_PROMPT);
+    assert.equal(cleanupPromptFor(old), DEFAULT_CLEANUP_PROMPT);
+    assert.equal(cleanupPromptFor('  ' + old + '\n'), DEFAULT_CLEANUP_PROMPT);
+  }
+  assert.equal(cleanupPromptFor('  My own prompt.  '), 'My own prompt.');
+});
+
+test('the editor\'s copy of the Cleanup prompts matches lucidtypeAI.js', () => {
+  // config.js is a browser script, so its two constants are read out of the source and evaluated alone.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'config.js'), 'utf8');
+  const grab = name => {
+    const m = src.match(new RegExp('const ' + name + ' = (\\[[\\s\\S]*?\\n  \\](?:\\.join\\("\\\\n"\\))?);'));
+    assert.ok(m, name + ' not found in config.js');
+    return vm.runInNewContext('(' + m[1] + ')');
+  };
+  assert.equal(grab('LT_DEFAULT_CLEANUP_PROMPT'), DEFAULT_CLEANUP_PROMPT);
+  assert.deepEqual(Array.from(grab('LT_OLD_CLEANUP_PROMPTS')), OLD_CLEANUP_PROMPTS);
+});
 
 function mockOwui(captured, reply) {
   return {
