@@ -1,3 +1,14 @@
+// Holds an "open Settings on tab X" request until the editor has finished starting up, then applies
+// it; later requests apply at once. Only the latest early request is kept. (Tested in
+// test/settingsTabQueue.test.js, which loads this function from this file.)
+function makeSettingsTabQueue(go) {
+  let isReady = false, pending = '';
+  return {
+    request(tab) { if (!tab) return; if (isReady) go(tab); else pending = tab; },
+    ready() { isReady = true; if (pending) { const t = pending; pending = ''; go(t); } },
+  };
+}
+
   const configApi = window.bedrockConfig;
   const IS_MAC = /^Mac/.test(navigator.platform || '');   // editor-only platform switch (no IPC): hides Windows-only controls on macOS
   const IS_LINUX = /Linux/.test(navigator.platform || '') && !IS_MAC;   // same idea for Linux; the two were one "not Windows" branch before
@@ -5,6 +16,12 @@
   if (IS_MAC) document.documentElement.classList.add('mac');   // html.mac: config.html scopes the always-visible scrollbars to macOS
   let macPermFocusHooked = false;   // one window-focus listener for the macOS permissions block, however often Settings re-renders
   let linuxUdevFocusHooked = false;   // same, for the Linux device-access block: re-check after the user runs the command
+  // Linux built-in speech (Settings → TTS/STT): host events and the focus listener are subscribed ONCE; each
+  // render of the tab points these at its own elements, and they do nothing while the tab isn't mounted.
+  let linuxSpeechHooked = false;
+  const linuxSpeechView = { onStatus: null, onProgress: null, refresh: null };
+  // Linux typing block (Settings → Hardware → Typing): survives re-renders (window focus re-renders it).
+  const linuxTyping = { busy: false, result: null, polls: 0 };
   const VOICE_APPS = ['ai-voice'];   // apps with STT/TTS voice (one app, five backends)
   // Mirrors DEFAULT_CLEANUP_PROMPT + REWRITE_PRESETS in lucidtypeAI.js — pre-filled in the editable prompt boxes.
   const LT_DEFAULT_CLEANUP_PROMPT = "Fix the grammar, spelling, and punctuation in the user's text. Preserve the author's original wording, tone, and voice as much as possible. Remove filler words (uh, er, ah, um, mm, like when unnecessary), combine fragmented or run-on sentences into clear ones, and drop false starts and repeated words, while keeping the original meaning and voice. Output only the corrected text, with no preamble, quotes, or explanation.";
@@ -18,6 +35,10 @@
   const snapConfig = o => JSON.parse(JSON.stringify(o));
   let gi = 0, ti = -1, selEnd = -1, dragFrom = -1, dirty = false, appDefs = [], view = 'pages', ledState = null, settingsTab = 'software', dashTab = 'page';
   let voiceModes = null;   // { claude:[{id,label}], codex:[...], copilot:[...], owui:[], api:[] } — lazy-loaded for the Routines tab's Mode picker
+  // Hands-free dictation labels/keys/texts from main's lucidtypeModes.js (the one source of names), lazy-loaded
+  // the first time the LucidType page is shown. lucidModeTouched: the Dictation mode dropdown was changed in
+  // this editor session, so the save sends lucidModeTouched and main keeps our mode instead of the live one.
+  let lucidModes = null, lucidModeTouched = false, ltPasteTimer = null;
   let selRoutineId = null, routineQuery = '';   // Routines tab master-detail: selection tracked by stable id, plus the search box text
   // Left sidebar tab (Pages vs Groups vs Panes list) + which group/pane is being edited.
   let leftTab = 'pages', groupIndex = -1, paneIndex = -1, paneSlotDragFrom = -1, paneSlotDragCol = '';
@@ -1784,14 +1805,31 @@
       revealInvalid(b);
       return false;
     }
+    // Hands-free polished set to the Custom style needs a custom prompt, or every recording would fail its AI
+    // step (#4). The text comes from lucidtypeModes.js; load it here if the LucidType page was never opened.
+    const ltPage = (config.grids || []).find(x => x && x.kind === 'app' && x.app === 'lucidtype');
+    if (ltPage && configApi.getLucidModes) {
+      if (!lucidModes) { try { const m = await configApi.getLucidModes(); if (m && m.KEYS) lucidModes = m; } catch (e) {} }
+      if (lucidModes) {
+        const K = lucidModes.KEYS, o = ltPage.options || {};
+        if (o[K.mode] === 'polished' && o[K.finish] === 'style' && o[K.style] === 'custom' && !String(o.rewriteCustomPrompt || '').trim()) {
+          setState(lucidModes.TEXT.customNeedsPrompt, 'dirty');
+          document.getElementById('saveBtn').disabled = false;
+          return false;
+        }
+      }
+    }
     document.getElementById('saveBtn').disabled = true;
     setState('Saving…');
     // The meeting folders as last saved, to offer moving their files once the change is on disk.
     const meFields = c => { const m = ((c || {}).settings || {}).meeting || {}; return { unprocessed: m.folder || '', transcribed: m.transcribedFolder || '', processed: m.processedFolder || '' }; };
     const meBefore = meFields(baseConfig);
     try {
-      const result = await configApi.saveConfig(config);
+      // lucidModeTouched tells main to keep this editor's Dictation mode; otherwise main keeps the live one,
+      // which the tray may have changed while the editor was open (#26). main strips the flag before saving.
+      const result = await configApi.saveConfig(lucidModeTouched ? Object.assign({}, config, { lucidModeTouched: true }) : config);
       if (!(result && result.ok)) throw new Error(result && result.error || 'secure persistence failed');
+      lucidModeTouched = false;
       baseConfig = snapConfig(config);   // on-disk now matches the editor — new merge base
       dirty = false;
       setState('All changes saved ✓', 'saved');
@@ -2862,6 +2900,28 @@
           <button id="cvEditPrompt" type="button">Edit prompt file</button></div>
         <details class="hint"><summary>Your own instructions for panel sessions (claude-panel-prompt.md, opens in your default editor).</summary> Appended to the built-in voice prompt; text inside &lt;!-- comment markers --&gt; is ignored. Applies from the next session start. Never affects terminal Claude Code.</details>` : '') + `
       </div>`;
+    // Hands-free dictation rows (contract: docs/handsfree-dictation-contract.md, "Editor + tray"). Every label,
+    // key and default comes from lucidModes (main's lucidtypeModes.js), so nothing here is retyped. Until that
+    // has loaded the rows are simply absent; the load re-renders the page.
+    const lucidModesHtml = () => {
+      if (!lucidModes) return '';
+      const { KEYS, MODES, FINISHES, STYLES, DEFAULTS, TEXT } = lucidModes;
+      const mode = optVal(g, KEYS.mode, DEFAULTS[KEYS.mode]);
+      const finish = optVal(g, KEYS.finish, DEFAULTS[KEYS.finish]);
+      const style = optVal(g, KEYS.style, DEFAULTS[KEYS.style]);
+      const opts = (list, cur) => list.map(o => `<option value="${esc(o.value)}" ${o.value === cur ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+      return `
+        <div class="row"><label style="width:auto">${esc(TEXT.modeMenu)}</label>
+          <select id="ltDictMode" style="width:230px">${opts(MODES, mode)}</select></div>
+        <div class="row" id="ltFinishRow" style="display:${mode === 'polished' ? '' : 'none'}"><label style="width:auto">${esc(TEXT.whenYouStop)}</label>
+          <select id="ltFinish" style="width:230px">${opts(FINISHES, finish)}</select></div>
+        <div class="row" id="ltStyleRow" style="display:${mode === 'polished' && finish === 'style' ? '' : 'none'}"><label style="width:auto">${esc(TEXT.style)}</label>
+          <select id="ltHfStyle" style="width:230px">${opts(STYLES, style)}</select></div>
+        <p class="hint" id="ltHfHint" style="display:${mode === 'page' ? 'none' : ''}">${esc(TEXT.handsfreeHint)}</p>
+        ${IS_MAC ? `<div class="row" id="ltPasteRow" style="display:none"><label style="width:auto">Pasting</label>
+          <span class="stpill off" id="ltPasteStatus"></span><button id="ltPasteSetup" type="button"></button></div>
+          <p class="hint" id="ltPasteHint" style="display:none">Applies to all your hands-free dictation. Saved right away.</p>` : ''}`;
+    };
     const lucidTypeBox = `<div style="margin-top:10px">
         <p class="hint">The mic used for dictation is the app-wide default from <b>Settings → General → Audio</b>. To use a different mic for just this page, turn on <b>Override default audio sources</b> under <b>Advanced settings</b> below.</p>
         <p class="sectitle formsec" style="margin-top:16px">Dictation</p>
@@ -2872,7 +2932,7 @@
 
         <p class="sectitle formsec" style="margin-top:16px">Hotkeys</p>
         <div class="row"><label style="width:auto">Start / stop dictation</label>
-          ${hotkeyFieldHtml('ltDictKey', optVal(g, 'dictationHotkey', ''))}</div>
+          ${hotkeyFieldHtml('ltDictKey', optVal(g, 'dictationHotkey', ''))}</div>${lucidModesHtml()}
         <div class="row"><label style="width:auto">When starting a new dictation</label>
           <select id="ltStartMode" style="width:230px">
             <option value="clear" ${optVal(g, 'startMode', 'clear') === 'append' ? '' : 'selected'}>Clears the box and starts fresh</option>
@@ -3206,6 +3266,50 @@
       document.getElementById('ltPause').onchange = e => { const v = Math.max(400, Math.min(2500, parseInt(e.target.value, 10) || 400)); e.target.value = v; setOpt('silenceMs', v); };
       document.getElementById('ltStartMode').onchange = e => setOpt('startMode', e.target.value);
       document.getElementById('ltApplyStops').onchange = e => setOpt('applyStopsRecording', e.target.checked);
+      // Hands-free dictation: load the labels once, then re-render so the rows appear.
+      if (!lucidModes && configApi.getLucidModes) {
+        configApi.getLucidModes().then(m => { if (m && m.KEYS) { lucidModes = m; render(); } }).catch(() => {});
+      }
+      if (lucidModes && document.getElementById('ltDictMode')) {
+        const K = lucidModes.KEYS;
+        // Show only the rows that apply: When you stop for polished, Style when that is Style.
+        const showHf = () => {
+          const mode = document.getElementById('ltDictMode').value, finish = document.getElementById('ltFinish').value;
+          document.getElementById('ltFinishRow').style.display = mode === 'polished' ? '' : 'none';
+          document.getElementById('ltStyleRow').style.display = mode === 'polished' && finish === 'style' ? '' : 'none';
+          document.getElementById('ltHfHint').style.display = mode === 'page' ? 'none' : '';
+          showPaste();
+        };
+        // Mac: the Pasting line (hands-free only), kept current by main while this page shows.
+        const pasteRow = document.getElementById('ltPasteRow');
+        const showPaste = () => {
+          if (!pasteRow || !pasteRow.isConnected || !configApi.getLucidPaste) return;
+          configApi.getLucidPaste().then(p => {
+            const on = !!p && document.getElementById('ltDictMode').value !== 'page';
+            pasteRow.style.display = document.getElementById('ltPasteHint').style.display = on ? '' : 'none';
+            if (!on) return;
+            const [cls, text, button] = p.method === 'clipboard' ? ['ok', 'clipboard only', 'Change…']
+              : p.permission === 'granted' ? ['ok', 'allowed', 'Change…']
+              : p.permission === 'unavailable' ? ['off', 'not working in this copy', 'Fix…']
+              : p.permission === 'error' ? ['off', 'couldn’t check', 'Fix…']
+              : p.permission === 'chosen-apps' ? ['ok', 'allowed for the apps you chose', 'Add apps…']
+              : ['off', 'not allowed yet', 'Set up pasting…'];
+            const st = document.getElementById('ltPasteStatus');
+            st.className = 'stpill ' + cls; st.textContent = text;
+            const btn = document.getElementById('ltPasteSetup');
+            btn.textContent = button; btn.disabled = p.busy; btn.title = p.busy ? 'Finish dictating first' : '';
+          }).catch(() => {});
+        };
+        if (pasteRow) {
+          document.getElementById('ltPasteSetup').onclick = () => configApi.openLucidPasteSetup();
+          showPaste();
+          clearInterval(ltPasteTimer);
+          ltPasteTimer = setInterval(() => { if (pasteRow.isConnected) showPaste(); else clearInterval(ltPasteTimer); }, 2000);
+        }
+        document.getElementById('ltDictMode').onchange = e => { lucidModeTouched = true; setOpt(K.mode, e.target.value); showHf(); };
+        document.getElementById('ltFinish').onchange = e => { setOpt(K.finish, e.target.value); showHf(); };
+        document.getElementById('ltHfStyle').onchange = e => setOpt(K.style, e.target.value);
+      }
       // AI backend + endpoint/model reveals
       const ltAiBackend = document.getElementById('ltAiBackend');
       ltAiBackend.value = optVal(g, 'aiBackend', 'claude');
@@ -4839,13 +4943,15 @@ ${!IS_WINDOWS ? '' : `
       <details class="hint"><summary>Panel mode only. Keeps the screen from sleeping and stops the screensaver so the QUAKE panel stays lit.</summary> <b>Off by default</b> (and always off in Software/Monitor mode) so your normal screensaver works. There is no per-display option, so when on it suppresses the screensaver on all displays.</details>
 
 ${IS_MAC ? `
-      <p class="sectitle">macOS permissions</p>
-      <details class="hint"><summary>macOS asks for each permission the first time a feature needs it; this shows what is granted and opens the matching System Settings pane. The DK-QUAKE touchscreen needs <b>Input Monitoring</b>, which macOS never prompts for — but <b>Accessibility</b> covers it, so the first refused touchscreen open raises the Accessibility prompt instead; <b>Request</b> raises it again.</summary> <b>Accessibility</b> lets Bedrock Panel send keystrokes (paste tiles, macros, meeting hotkeys, media keys). <b>Microphone</b> is for recordings, dictation, and the voice apps. <b>Screen &amp; System Audio Recording</b> covers slide capture and the other side of a meeting recording (System Audio Recording Only). Grants attach to the app build, so an update may ask again until builds are notarized.</details>
+      <p class="sectitle" id="secMacPerms">macOS permissions</p>
+      <details class="hint"><summary>macOS asks for each permission the first time a feature needs it; this shows what is granted and opens the matching System Settings pane. The DK-QUAKE touchscreen needs <b>Input Monitoring</b>, which macOS never prompts for — but <b>Accessibility</b> covers it, so the first refused touchscreen open raises the Accessibility prompt instead; <b>Request</b> raises it again.</summary> <b>Keystrokes into other apps</b> is what paste tiles, macro keys and text, and hands-free paste need; from macOS 27.3 it can be allowed for every app or only the apps you choose, and an app you didn't choose gets nothing (the tile or macro says so and stops). <b>Accessibility</b> covers the media keys, meeting hotkeys and the knob's mouse. <b>Microphone</b> is for recordings, dictation, and the voice apps. <b>Screen &amp; System Audio Recording</b> covers slide capture and the other side of a meeting recording (System Audio Recording Only). Grants attach to the app build, so an update may ask again until builds are notarized.</details>
       <div id="sMacPerms"></div>` : IS_LINUX ? `
       <p class="sectitle">Device access</p>
       <details class="hint"><summary>Linux keeps raw HID devices root-only, so the knob and touchscreen stay invisible until a udev rule grants your user access. This is a one-time step.</summary> Copy <code>packaging/linux/70-bedrock-panel.rules</code> to <code>/etc/udev/rules.d/</code>, run <code>sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</code>, then unplug and replug the console. The same rule covers <code>/dev/uinput</code>, which macros and media keys use. Device Diagnostics names this as the cause when an open is refused. Full steps: <code>docs/linux.md</code>.</details>
       <div id="sLinuxUdev"></div>
-      <details class="hint"><summary>There is no touch-binding wizard on Linux, and none is needed.</summary> Windows binds any generic touchscreen to the primary display and needs a wizard to undo that; Linux binds a digitizer to the output its USB device reports, and Bedrock Panel reads the panel's touch reports over HID itself rather than through the desktop's pointer.</details>` : `
+      <details class="hint"><summary>There is no touch-binding wizard on Linux, and none is needed.</summary> Windows binds any generic touchscreen to the primary display and needs a wizard to undo that; Linux binds a digitizer to the output its USB device reports, and Bedrock Panel reads the panel's touch reports over HID itself rather than through the desktop's pointer.</details>
+      <p class="sectitle" id="secLinuxTyping">Typing</p>
+      <div id="sLinuxTyping"></div>` : `
       <p class="sectitle">Touchscreen</p>
       <details class="hint"><summary>If touches land on the wrong monitor, click <b>Set up touchscreen</b>.</summary> Bedrock Panel launches Windows' built-in touch-identify wizard (the one Microsoft buried behind the broken-in-24H2 Tablet PC Settings UI) — accept the UAC prompt, then <b>press Enter on your keyboard</b> to skip past your other monitors as the prompt cycles through them, and <b>tap the panel with your finger</b> only when the prompt appears on the panel. That writes a persistent binding under <code>HKLM\\…\\Wisp\\Pen\\Digimon</code> that survives reboot, sleep, and primary-display swaps.</details>
       <details class="hint"><summary><b>Clear all calibrations</b> wipes any old <code>tabcal</code> coordinate calibration.</summary> You don't normally need it — only run it if your taps land on the right display but are visibly off-target.</details>
@@ -5311,7 +5417,7 @@ ${IS_MAC ? `
         <select id="ttsLinuxStt" style="flex:1"></select>
         <button id="ttsLinuxSttInstall" type="button" title="Download this recognition model and the listening engine">Set up</button>
         <button id="ttsLinuxSttRemove" type="button" title="Delete this model from this computer">Remove</button></div>
-      <div class="row"><label>Status</label><span id="ttsLinuxStatus" class="hint" style="margin:0">checking…</span></div>
+      <div class="row"><label>Status</label><span id="ttsLinuxStatus" class="hint" style="margin:0">checking…</span><button id="ttsLinuxRetry" style="display:none;margin-left:10px">Try again</button></div>
       <details class="hint"><summary>The built-in engine speaks and listens on this computer with nothing to install and no GPU — pick a voice and a language, press Set up on each, and it downloads about 140 MB in total the first time.</summary> It runs as local speech servers on 127.0.0.1:10200 (speaking) and :10300 (listening), the Wyoming protocol, so anything else on this machine that speaks Wyoming (Home Assistant, for one) can use it too. Every voice offered is public domain, CC0, CC BY or MIT, and so are the recognition models. The two halves are separate downloads: take one, the other, or both. <b>Pick the many-languages model if you listen to anything but English</b> — <b>Live Translate needs it</b>, because an English-only model does not fail on foreign speech, it invents English from the sounds. If you already run your own Piper or Whisper on those ports, yours is used and this engine stays out of its way.</details>
 ` : ''}${IS_MAC ? `
       <p class="sectitle">Speech engine</p>
@@ -6298,13 +6404,24 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
         if (!el || !configApi.getMacPermissions) return;
         configApi.getMacPermissions().then(st => {
           if (!st || !st.supported) { el.innerHTML = ""; return; }
-          const ROWS = [["accessibility", "Accessibility — the DK-QUAKE touchscreen, Reserved Display, and keystrokes (paste tiles, macros, meeting hotkeys, media keys); macOS counts it as Input Monitoring for physical devices"], ["inputMonitoring", "Input Monitoring — covered by Accessibility; on its own only if Accessibility stays off (macOS shows no prompt for it: add the app with + in that pane)"], ["microphone", "Microphone — recordings, dictation, voice apps"], ["screen", "Screen &amp; System Audio Recording — slide capture, and the screen part of a meeting recording"], ["systemAudio", "System Audio Recording Only — the other side of a meeting recording"]];
+          // Keystrokes: the add-on's answer (macPaste.permission), not the Accessibility check, which says yes
+          // even when macOS 27.3+ allows only some apps. Its Request is offered only where macOS can still ask.
+          const KEYS = { granted: ["ok", "allowed for every app"], "chosen-apps": ["ok", "allowed for the apps you chose"], "not-granted": ["off", "not allowed"], unavailable: ["err", "unavailable in this copy"], error: ["err", "couldn't check"] };
+          const keyRow = st.keystrokes == null ? "" : (() => {
+            const [cls, txt] = KEYS[st.keystrokes] || ["off", "unknown"];
+            const req = st.keystrokes === "not-granted" && st.keystrokesCanPrompt ? `<button data-req="accessibility">Request</button>` : "";
+            const pane = st.keystrokes === "unavailable" ? "" : `<button data-pane="accessibility">${st.keystrokes === "chosen-apps" ? "Add apps…" : "Open System Settings"}</button>`;
+            return `<div class="row" id="sMacKeysRow" style="gap:8px;align-items:center"><span style="flex:1">Keystrokes into other apps — paste tiles, macro keys and text, hands-free paste</span><span class="stpill ${cls}">${txt}</span>${req}${pane}</div>`;
+          })();
+          const ROWS = [["accessibility", "Accessibility — the DK-QUAKE touchscreen, Reserved Display, media keys, meeting hotkeys and the knob's mouse; macOS counts it as Input Monitoring for physical devices"], ["inputMonitoring", "Input Monitoring — covered by Accessibility; on its own only if Accessibility stays off (macOS shows no prompt for it: add the app with + in that pane)"], ["microphone", "Microphone — recordings, dictation, voice apps"], ["screen", "Screen &amp; System Audio Recording — slide capture, and the screen part of a meeting recording"], ["systemAudio", "System Audio Recording Only — the other side of a meeting recording"]];
           const pill = v => v === "granted" ? ["ok", "granted"] : v === "not-determined" ? ["off", "not asked yet"] : v == null ? ["off", "check in System Settings"] : ["off", v === "denied" || v === "restricted" ? "not granted" : "unknown"];
           // Input Monitoring is promptable only through the bundled privacy helper (its status is then present); macOS has no query or prompt API for the rest: System Settings only.
           const requestable = { accessibility: 1, microphone: 1, screen: 1, inputMonitoring: st.inputMonitoring != null ? 1 : 0 };
-          el.innerHTML = ROWS.map(([k, label]) => { const [cls, txt] = pill(st[k]); return `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">${label}</span><span class="stpill ${cls}">${txt}</span>${st[k] === "granted" || !requestable[k] ? "" : `<button data-req="${k}">Request</button>`}<button data-pane="${k}">Open System Settings</button></div>`; }).join("");
+          el.innerHTML = keyRow + ROWS.map(([k, label]) => { const [cls, txt] = pill(st[k]); return `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">${label}</span><span class="stpill ${cls}">${txt}</span>${st[k] === "granted" || !requestable[k] ? "" : `<button data-req="${k}">Request</button>`}<button data-pane="${k}">Open System Settings</button></div>`; }).join("");
           el.querySelectorAll("button[data-req]").forEach(b => b.onclick = () => configApi.requestMacPermission(b.dataset.req).then(renderMacPerms, renderMacPerms));
           el.querySelectorAll("button[data-pane]").forEach(b => b.onclick = () => configApi.openMacPrivacyPane(b.dataset.pane));
+          const sec = document.getElementById("secMacPerms");
+          if (sec && sec.dataset.scrollPending) { delete sec.dataset.scrollPending; sec.scrollIntoView({ block: "start" }); }
         }).catch(() => {});
       };
       renderMacPerms();
@@ -6313,13 +6430,54 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
       // the udev rule itself, so there is nothing to do there and we say so. A source checkout or an
       // AppImage has no installer, so print the exact command for THIS install — inside a mounted
       // AppImage the rule sits on a temporary mount, so the path cannot come from a doc.
+      // Typing: the virtual keyboard's REAL state from main (not inferred from the rule above), and the
+      // authenticated fix only where this install has it. A paste that already failed is never replayed.
+      const renderLinuxTyping = t => {
+        const el = document.getElementById("sLinuxTyping");
+        if (!el) return;
+        if (!t) { el.innerHTML = ""; return; }
+        const busy = linuxTyping.busy || t.fixRunning;
+        const pill = t.keyboard === "ready" ? `<span class="stpill ok">ready</span>` : t.keyboard === "blocked" ? `<span class="stpill err">blocked</span>` : `<span class="stpill off">checking</span>`;
+        const line = t.keyboard === "ready" ? "Virtual keyboard ready — paste, macros and media keys can type"
+          : t.keyboard === "blocked" ? "Virtual keyboard not available — paste, macros and media keys can't type" : "Checking the virtual keyboard…";
+        let html = `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">${line}</span>${pill}</div>`;
+        if (t.keyboard === "blocked" && t.failure) html += `<p class="hint">Reason: ${esc(t.failure)}</p>`;
+        if (busy) html += `<div class="row"><button id="sTypingFix" disabled>Repair in progress…</button></div>`
+          + `<p class="hint">If an authentication dialog appears, complete or cancel it there.</p>`;
+        else if (t.keyboard === "blocked" && t.fixAvailable) html += `<div class="row"><button id="sTypingFix">Fix typing access</button></div>`
+          + `<p class="hint">Asks for an administrator password, then checks that the virtual keyboard works. Text that couldn't be pasted stays on the clipboard; nothing is typed again.</p>`;
+        else if (t.keyboard === "blocked") html += `<p class="hint">Automatic repair is not available in this install. Check again looks at the virtual keyboard once more; it does not change any permissions.</p>`
+          + `<div class="row"><button id="sTypingRecheck">Check again</button></div>`;
+        const r = linuxTyping.result;
+        if (r && !busy) html += `<p class="hint" style="color:${r.ok ? "#7fb59a" : "#e88"}">${esc(r.message || "")}</p>`;
+        el.innerHTML = html;
+        const sec = document.getElementById("secLinuxTyping");
+        if (sec && sec.dataset.scrollPending) { delete sec.dataset.scrollPending; sec.scrollIntoView({ block: "start" }); }
+        const fixBtn = document.getElementById("sTypingFix");
+        if (fixBtn && !busy) fixBtn.onclick = () => {
+          linuxTyping.busy = true; linuxTyping.result = null; renderLinuxTyping(Object.assign({}, t, { fixRunning: true }));
+          Promise.resolve(configApi.fixLinuxTyping ? configApi.fixLinuxTyping() : { ok: false, message: "This install has no typing-access fix." })
+            .catch(e => ({ ok: false, message: "The fix did not finish: " + (e && e.message) }))
+            .then(res => { linuxTyping.busy = false; linuxTyping.result = res || { ok: false, message: "No result." }; renderLinuxUdev(); });
+        };
+        const reBtn = document.getElementById("sTypingRecheck");
+        if (reBtn) reBtn.onclick = () => {
+          linuxTyping.result = null; linuxTyping.polls = 0;
+          Promise.resolve(configApi.recheckLinuxTyping && configApi.recheckLinuxTyping()).catch(() => {}).then(renderLinuxUdev);
+        };
+        // A fresh keyboard takes a moment to appear: look again a few times, then stop.
+        if (t.keyboard === "starting" && linuxTyping.polls < 10) { linuxTyping.polls++; setTimeout(renderLinuxUdev, 1000); }
+        else if (t.keyboard !== "starting") linuxTyping.polls = 0;
+      };
       const renderLinuxUdev = () => {
         const el = document.getElementById("sLinuxUdev");
         if (!el || !configApi.getLinuxDeviceAccess) return;
-        configApi.getLinuxDeviceAccess().then(info => {
+        // Typing renders AFTER the rule block (finally): that block's height moves the Typing section, and
+        // a pending scroll to Typing must run once the layout above it is final.
+        configApi.getLinuxDeviceAccess().then(info => { try {
           if (!info) { el.innerHTML = ""; return; }
           if (info.installed) {
-            el.innerHTML = `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">Device access rule installed${info.managed ? " by the package" : ""} at <code>${esc(info.installed)}</code></span><span class="stpill ok">active</span></div>`
+            el.innerHTML = `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">Device access rule installed${info.managed ? " by the package" : ""} at <code>${esc(info.installed)}</code></span><span class="stpill ok">installed</span></div>`
               + `<p class="hint">If the knob or touchscreen still is not detected, unplug the console and plug it back in — the permission is applied when the device connects.</p>`;
             return;
           }
@@ -6334,7 +6492,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
             + `<div class="row"><button id="sUdevCopy">Copy command</button><span id="sUdevMsg" class="hint" style="margin:0 0 0 10px"></span></div>`;
           const b = document.getElementById("sUdevCopy"), m = document.getElementById("sUdevMsg");
           if (b) b.onclick = () => navigator.clipboard.writeText(cmd).then(() => { m.textContent = "Copied."; }, () => { m.textContent = "Select the text above and copy it."; });
-        }).catch(() => {});
+        } finally { renderLinuxTyping(info && info.typing); } }).catch(() => {});
       };
       renderLinuxUdev();
       if (!linuxUdevFocusHooked) { linuxUdevFocusHooked = true; window.addEventListener("focus", renderLinuxUdev); }
@@ -6502,8 +6660,36 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           if (first) saveVoice('linuxVoice', first.id);
           fillVoices();
         };
+        let lastSpeechSt = null;
+        const mounted = () => document.getElementById('ttsLinuxStatus') === statusEl;
+        // The status line and Try again only: a pushed status change repaints this, never the pickers, so
+        // an unsaved selection is never lost and nothing here asks the host to start anything.
+        const paintLinuxSpeechStatus = st => {
+          const serving = st.serving || [];
+          const what = serving.length
+            ? serving.map(h => h === 'tts' ? 'speaking on ' + st.endpoint.port : 'listening on ' + st.sttEndpoint.port).join(' and ')
+            : '';
+          statusEl.textContent = st.failure ? 'Not working: ' + st.failure + '.'
+            : st.usingExistingServer ? 'Using the Wyoming server already running on this computer.'
+            : st.running ? 'Running — ' + what + '.'
+            : st.starting ? 'Starting…'
+            : ((st.installedVoices || []).length || (st.installedSttModels || []).length) ? 'Installed, not running. It starts when the engine above is set to use it.'
+            : 'Not installed. Pick a voice or a language and press Set up.';
+          // A failure stays until someone retries (nothing restarts the helper on its own), so the
+          // retry is offered right next to the reason.
+          const retryBtn = document.getElementById('ttsLinuxRetry');
+          retryBtn.style.display = st.failure ? '' : 'none';
+          retryBtn.disabled = false;
+          retryBtn.onclick = () => {
+            retryBtn.disabled = true;
+            statusEl.textContent = 'Starting…';
+            // The host's status events report how the restart goes; this read is just the immediate state.
+            Promise.resolve(configApi.retryLinuxSpeech && configApi.retryLinuxSpeech()).catch(() => {}).then(renderLinuxSpeech);
+          };
+        };
         const renderLinuxSpeech = () => configApi.getLinuxSpeechStatus().then(st => {
-          if (!st || !st.supported || busy) return;
+          if (!st || !st.supported || busy || !mounted()) return;
+          lastSpeechSt = st;
           const installed = st.installedVoices || [];
           installedVoices = installed;
           catalog = st.catalog || [];
@@ -6518,15 +6704,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           document.getElementById('ttsLinuxSttInstall').textContent = sttHere ? 'Re-download' : 'Set up';
           document.getElementById('ttsLinuxSttRemove').disabled = !sttHere;
           // One line for both halves, because they run in one process and fail in related ways.
-          const serving = st.serving || [];
-          const what = serving.length
-            ? serving.map(h => h === 'tts' ? 'speaking on ' + st.endpoint.port : 'listening on ' + st.sttEndpoint.port).join(' and ')
-            : '';
-          statusEl.textContent = st.failure ? 'Not working: ' + st.failure
-            : st.usingExistingServer ? 'Using the Wyoming server already running on this computer.'
-            : st.running ? 'Running — ' + what + '.'
-            : (installed.length || sttHave.length) ? 'Installed, not running. It starts when the engine above is set to use it.'
-            : 'Not installed. Pick a voice or a language and press Set up.';
+          paintLinuxSpeechStatus(st);
         }).catch(() => {});
         document.getElementById('ttsLinuxSamples').onclick = e => {
           e.preventDefault();
@@ -6589,15 +6767,29 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           if (!id || busy) return;
           configApi.removeLinuxSpeechVoice(id).then(() => renderLinuxSpeech());
         };
-        if (configApi.onLinuxSpeechProgress) configApi.onLinuxSpeechProgress(p => {
-          if (!p) return;
+        // This render's handlers; the subscriptions below are made once and call whichever render is current.
+        linuxSpeechView.onProgress = p => {
+          if (!p || !mounted()) return;
           if (p.phase === 'download' && p.total) {
             statusEl.textContent = 'Downloading… ' + Math.floor(p.received / p.total * 100) + '% of ' + mb(p.total);
           } else if (p.phase === 'extract') statusEl.textContent = 'Unpacking the speech engine…';
           else if (p.phase === 'error') statusEl.textContent = 'Download failed: ' + p.message;
-        });
+        };
+        // A status change pushed by the host (starting, ready, deferred, failed, stopped): repaint the status
+        // line from the last full read plus the change. Not while a download owns the line.
+        linuxSpeechView.onStatus = s => {
+          if (!s || busy || !mounted() || !lastSpeechSt) return;
+          lastSpeechSt = Object.assign({}, lastSpeechSt, s);
+          paintLinuxSpeechStatus(lastSpeechSt);
+        };
+        linuxSpeechView.refresh = () => { if (mounted()) renderLinuxSpeech(); };
+        if (!linuxSpeechHooked) {
+          linuxSpeechHooked = true;
+          if (configApi.onLinuxSpeechProgress) configApi.onLinuxSpeechProgress(p => linuxSpeechView.onProgress && linuxSpeechView.onProgress(p));
+          if (configApi.onLinuxSpeechStatus) configApi.onLinuxSpeechStatus(s => linuxSpeechView.onStatus && linuxSpeechView.onStatus(s));
+          window.addEventListener('focus', () => linuxSpeechView.refresh && linuxSpeechView.refresh());
+        }
         renderLinuxSpeech();
-        window.addEventListener('focus', renderLinuxSpeech);
       }
       // macOS built-in engine: selector, voice list from the helper, live status (re-read on focus).
       const engineSel = IS_MAC ? document.getElementById('ttsEngine') : null;
@@ -7258,6 +7450,78 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
     });
   })();
 
+  // ---- hotkeys the OS refused (another program holds the combination) ----
+  // Main sends the list after every registration pass. Each failed hotkey's box gets a red outline
+  // and a "Not working" line under it, on whichever page or tab it is. The boxes are re-rendered all
+  // the time, so the marks are re-applied whenever the editor's content changes.
+  let failedHotkeys = [], failedHotkeyText = '';
+  function markFailedHotkeys() {
+    document.querySelectorAll('.hkwrap').forEach(wrap => {
+      const inp = wrap.querySelector('input');
+      const bad = !!(inp && inp.value && failedHotkeys.includes(inp.value));
+      wrap.classList.toggle('hkfail', bad);
+      const next = wrap.nextElementSibling;
+      const msg = next && next.classList && next.classList.contains('hkfailmsg') ? next : null;
+      if (bad && !msg) {
+        const m = document.createElement('span'); m.className = 'hkfailmsg'; m.textContent = failedHotkeyText;
+        wrap.insertAdjacentElement('afterend', m);
+      } else if (!bad && msg) msg.remove();
+    });
+  }
+  (function wireFailedHotkeys() {
+    let t = null;
+    const soon = () => { if (t) return; t = setTimeout(() => { t = null; markFailedHotkeys(); }, 60); };
+    try { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    document.addEventListener('keyup', soon, true);    // a new combination was pressed into a box
+    document.addEventListener('click', soon, true);    // a box was cleared
+    if (configApi.getHotkeyFailures) configApi.getHotkeyFailures().then(r => { failedHotkeys = (r && r.combos) || []; failedHotkeyText = (r && r.text) || ''; soon(); }).catch(() => {});
+    if (configApi.onHotkeyFailures) configApi.onHotkeyFailures(combos => { failedHotkeys = combos; soon(); });
+  })();
+  // Opens the page, pane or Settings tab that holds this hotkey and puts the cursor in its box.
+  async function goToHotkey(combo) {
+    if (!combo) return;
+    const OPT_KEYS = ['dictationHotkey', 'applyHotkey', 'cleanupHotkey', 'rewriteHotkey', 'micHotkey', 'translateHotkey'];
+    const grids = config.grids || [], panes = config.panes || [];
+    const g = grids.findIndex(x => x && (x.shortcut === combo || OPT_KEYS.some(k => (x.options || {})[k] === combo)));
+    const p = panes.findIndex(x => x && x.shortcut === combo);
+    if (g >= 0) { leftTab = 'pages'; view = 'pages'; gi = g; ti = -1; selEnd = -1; }
+    else if (p >= 0) { leftTab = 'panes'; view = 'panes'; paneIndex = p; ti = -1; selEnd = -1; }
+    else {
+      // Rotation, page forward/back and dashboard reload live on Settings → Software; the meeting
+      // slide hotkeys on Settings → Meeting.
+      const me = (config.settings || {}).meeting || {};
+      settingsTab = [me.slideHotkeyToggle, me.slideHotkeySelect, me.slideHotkeyManual].includes(combo) ? 'meeting' : 'software';
+      if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
+    }
+    render();
+    // The box may be filled in a moment after render (app pages load their options asynchronously).
+    let tries = 0;
+    const find = () => {
+      const inp = Array.from(document.querySelectorAll('.col.editor input')).find(i => i.value === combo);
+      if (inp) { try { inp.scrollIntoView({ block: 'center' }); inp.focus(); } catch (e) {} markFailedHotkeys(); }
+      else if (++tries < 20) setTimeout(find, 150);
+    };
+    find();
+  }
+
+  // A message elsewhere (e.g. "No speech server is set up yet.") can open the editor on one Settings
+  // tab. Main sends that at did-finish-load, before the async start-up below has the config, so the
+  // listener is registered now and a request that arrives early waits until the editor is ready.
+  const settingsNav = makeSettingsTabQueue(async target => {
+    if (target.indexOf('hotkey:') === 0) { goToHotkey(target.slice(7)); return; }   // a hotkey the OS refused: open its own page or tab
+    // A target is a tab, or a tab plus the section to scroll to (main's OPENABLE_SETTINGS_TABS).
+    const [tab, section] = ({ 'hardware-typing': ['hardware', 'secLinuxTyping'], 'mac-permissions': ['hardware', 'secMacPerms'] })[target] || [target, ''];
+    settingsTab = tab;
+    if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
+    render();
+    const sc = document.querySelector('.col.editor'); if (sc) sc.scrollTop = 0;
+    const sec = section && document.getElementById(section);
+    // Scroll now, and again once the section's own content has loaded (it fills in asynchronously, and
+    // a section near the end of the page can't be scrolled to before the page is that long).
+    if (sec) { sec.scrollIntoView({ block: 'start' }); if (sec.dataset) sec.dataset.scrollPending = '1'; }
+  });
+  if (configApi.onOpenSettingsTab) configApi.onOpenSettingsTab(settingsNav.request);
+
   (async () => {
     config = await configApi.getConfig(); if (!config.grids) config.grids = [];
     if (!Array.isArray(config.groups)) config.groups = [];
@@ -7280,6 +7544,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
     try { appDefs = await configApi.getApps(); } catch (e) {}
     try { haCacheLocal = await configApi.getHaCache(); } catch (e) {}   // for iconHtml's HA icon resolution
     render(); setState('All changes saved', 'saved');
+    settingsNav.ready();   // now an early "open Settings on tab X" request can be applied
 
     // Pages can arrive while the editor is open — an accepted AI panel is added by the main process,
     // not by this window. Re-read so it shows up (and so this window's next Save doesn't write a

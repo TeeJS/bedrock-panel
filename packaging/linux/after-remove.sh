@@ -34,3 +34,8 @@ if [ -f "$RULE_DST" ]; then
     rm -f "$RULE_DST"
     udevadm control --reload-rules >/dev/null 2>&1 || true
 fi
+
+# The "Fix typing access" helper and its polkit action go with the package.
+rm -f '/usr/libexec/bedrock-panel/grant-uinput' '/usr/share/polkit-1/actions/com.bedrockpanel.grant-uinput.policy'
+rmdir '/usr/libexec/bedrock-panel' 2>/dev/null || true
+

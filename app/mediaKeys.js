@@ -44,6 +44,10 @@ function createLinuxMediaKeys({ log, linuxInput, desktopBounds }) {
     transport(cmd) { const k = TRANSPORT[cmd]; return k ? input.tap(k) : false; },
     volume(v) { input.tap(v === 'mute' ? 'audio_mute' : (v > 0 ? 'audio_vol_up' : 'audio_vol_down')); },
     pasteShortcut() { return input.tap('v', ['control']); },
+    // Only reports: a helper that refused the job (no /dev/uinput access) is permanent, so the bar can
+    // say why instead of pasting into nothing. warmUp() runs at startup, so the failure is known by the
+    // time anyone dictates.
+    pasteReadiness() { return input.available() ? { ok: true } : { ok: false, reason: 'uinput' }; },
     available() { return input.available(); },
     // ---- monitor mode. The pointer device is made on demand, so entering the mode warms it up and
     // the first touch is not swallowed by device settle time.
@@ -64,13 +68,18 @@ function createLinuxMediaKeys({ log, linuxInput, desktopBounds }) {
   };
 }
 
-function createMediaKeys({ log = () => {}, ensureTrusted = null, platform = process.platform, linuxInput = null, desktopBounds = null } = {}) {
+// `isTrusted` (darwin): a check that NEVER prompts, for pasteReadiness(); ensureTrusted may prompt.
+// `robot` is for tests only: a stand-in module, or null for "robotjs didn't load".
+function createMediaKeys({ log = () => {}, ensureTrusted = null, isTrusted = null, platform = process.platform, linuxInput = null, desktopBounds = null, robot: robotOverride } = {}) {
   if (platform === 'linux') return createLinuxMediaKeys({ log, linuxInput, desktopBounds });
   let robot = null;
-  try { robot = require('@jitsi/robotjs'); }
-  catch (e) {
-    try { robot = require('robotjs'); }
-    catch (e2) { log('robotjs unavailable (media keys off): ' + e2.message); }
+  if (robotOverride !== undefined) robot = robotOverride;
+  else {
+    try { robot = require('@jitsi/robotjs'); }
+    catch (e) {
+      try { robot = require('robotjs'); }
+      catch (e2) { log('robotjs unavailable (media keys off): ' + e2.message); }
+    }
   }
   // The backend for this call, or null when input can't be delivered (module missing, or macOS
   // Accessibility not granted yet).
@@ -101,6 +110,18 @@ function createMediaKeys({ log = () => {}, ensureTrusted = null, platform = proc
       const r = bot(); if (!r) return false;
       try { r.keyTap('v', process.platform === 'darwin' ? 'command' : 'control'); return true; } catch (e) { return false; }
     },
+    // Whether pasteShortcut() can deliver right now, for the hands-free paste (contract: never prompts,
+    // never opens settings, only reports). macOS drops robotjs keystrokes silently without the
+    // Accessibility grant, so that is checked here instead of finding out after a paste went nowhere.
+    pasteReadiness() {
+      if (!robot) return { ok: false, reason: 'unavailable' };
+      if (platform === 'darwin' && typeof isTrusted === 'function') {
+        let trusted = false;
+        try { trusted = !!isTrusted(); } catch (e) {}
+        if (!trusted) return { ok: false, reason: 'accessibility' };
+      }
+      return { ok: true };
+    },
     // ---- monitor mode: the device (knob/touch) drives the OS cursor while the panel shows the desktop.
     // Driven only by trusted device input in the main process — never by web/renderer content.
     available() { return !!robot; },
@@ -129,4 +150,4 @@ function createMediaKeys({ log = () => {}, ensureTrusted = null, platform = proc
   };
 }
 
-module.exports = { createMediaKeys };
+module.exports = { createMediaKeys, parseCombo };

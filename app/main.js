@@ -250,7 +250,7 @@ const MultiKnob = require('./multiKnob');                                       
 const http = require('http');
 const actionRunner = require('./actionRunner');
 const appIcon = require('./appIcon');
-const { createMediaKeys } = require('./mediaKeys');
+const { createMediaKeys, parseCombo } = require('./mediaKeys');
 const linuxPointer = require('./linuxPointer');
 const { createSecretStore } = require('./secretStore');
 const { OAuthHandler } = require('../src/auth/oauth-handler');
@@ -272,6 +272,10 @@ const { shouldSweepIconFile, iconsOffline } = require('./iconCache'); // pure: l
 const { createSlideCapture } = require('./slideCapture');       // hidden-window slide capture (getDisplayMedia -> screenshots)
 const { createLucidDictation } = require('./lucidtypeDictation'); // hidden-window LucidType dictation (mic + VAD -> Wyoming STT -> text)
 const lucidWyoming = require('./claudevoice-wyoming');          // Wyoming STT client (transcribe) for dictation
+const HKF = require('./hotkeyFailures');                          // hotkeys the OS refused: told to the user, fixed from the editor
+const hotkeyFailures = HKF.createHotkeyFailures();
+const LTM = require('./lucidtypeModes');                           // hands-free dictation: the one source of names/labels/limits
+const { createHandsfree } = require('./lucidtypeHandsfree');      // hands-free dictation: one recording -> one paste at the cursor
 const lucidAImod = require('./lucidtypeAI');                    // LucidType cleanup/rewrite AI routing (agents / OWUI / direct endpoint)
 const lucidAI = lucidAImod.createLucidAI({ log: msg => console.log('[lucidtype-ai] ' + msg), getClaudeEnv: () => getClaudeEnv() });
 const { enableLoopbackAudioCapture } = require('./loopback-audio'); // system-audio loopback display-media handler (recorder session only)
@@ -346,7 +350,14 @@ const DEFAULT_SETTINGS = { launchMode: 'editor', micOnLaunch: false, reservedDis
 // touch-only — click-through and never the key window, the way DK-Suite builds its panel (false).
 function panelInputEnabled() { return appSettings().panelInput !== false; }
 const actionDeps = { fs, shell, exec, execFile, spawn, platform: process.platform, log: message => console.log(message) };
-const mediaKeys = createMediaKeys({ log: message => console.log(message), ensureTrusted: macPermissions.supported ? macPermissions.ensureTrusted : null,
+// Linux: ONE virtual keyboard, shared by typing (mediaKeys) and Settings → Hardware's typing status and
+// "Fix typing access" (linuxTypingAccess.js), so the status shows the keyboard that actually types.
+const linuxTypingInput = process.platform === 'linux' ? require('./linuxInput').createLinuxInput({ log: m => console.log('[input] ' + m) }) : null;
+const linuxTypingAccess = linuxTypingInput ? require('./linuxTypingAccess').createTypingAccess({ input: linuxTypingInput,
+  fix: require('./linuxDeviceFix').createDeviceFix({ input: linuxTypingInput, log: m => console.log('[typing] ' + m) }) }) : null;
+const mediaKeys = createMediaKeys({ log: message => console.log(message), linuxInput: linuxTypingInput, ensureTrusted: macPermissions.supported ? macPermissions.ensureTrusted : null,
+  // Hands-free paste readiness: a NON-prompting Accessibility check (ensureTrusted prompts).
+  isTrusted: macPermissions.supported ? () => systemPreferences.isTrustedAccessibilityClient(false) : null,
   // Linux only: its virtual pointer reports an absolute position across the whole desktop, so the
   // backend has to be told what "the whole desktop" currently is. Read per move, never cached.
   desktopBounds: () => { try { return linuxPointer.unionBounds(screen.getAllDisplays()); } catch (e) { return null; } } });
@@ -359,6 +370,8 @@ let meetingRecorder = null;   // hidden-window meeting recorder (created once th
 let slideCapture = null;      // hidden-window slide capture controller (created alongside the recorder)
 let meetingHighlights = null; // mid-meeting highlight spans (created alongside the recorder)
 let lucidDictation = null;    // hidden-window LucidType dictation controller (created alongside the recorder)
+let lucidHandsfree = null;    // hands-free dictation controller (recording bar + paste at the cursor)
+let lucidBar = null;          // the recording bar window host (lucidtypeBarWindow.js)
 let lucidApplyFocusProc = '';  // foreground process captured at dictation start, so Apply can restore focus in software mode
 const completedRecordings = new Set();   // basenames whose finalize (header patch) has finished — the only safe time to rename
 const discardedRecordings = new Set();   // basenames deleted at finalize for capturing no audio — late sidecar writes must skip them
@@ -472,6 +485,8 @@ function applyMacSpeech() {
 const linuxSpeech = require('./linuxSpeech').createLinuxSpeech({
   log: m => console.log('[linux-speech] ' + m),
   baseDir: process.platform === 'linux' ? app.getPath('userData') : '',
+  // Status changes go to the editor only (Settings → TTS/STT updates while open). Nothing else listens.
+  onChange: s => { try { if (configWin && !configWin.isDestroyed()) configWin.webContents.send('linuxSpeechStatus', s); } catch (e) {} },
 });
 let linuxSpeechInstaller = null;
 let linuxMeetingTx = null;
@@ -2252,8 +2267,10 @@ async function runAction(a) {
     if (macroBusy) return;                                       // ignore taps while a macro is mid-run
     macroBusy = true;
     console.log('launch macro:', a.label, '(' + ((a.steps || []).length) + ' steps)');
-    try { for (const s of (Array.isArray(a.steps) ? a.steps : [])) { try { await runStep(s); } catch (e) { console.log('macro step error:', e.message); } } }
-    finally { macroBusy = false; }
+    // A step that couldn't deliver its keys (macOS) stops the macro there: the rest never runs and nothing is replayed.
+    macroDepth++;
+    try { for (const s of (Array.isArray(a.steps) ? a.steps : [])) { let r; try { r = await runStep(s); } catch (e) { console.log('macro step error:', e.message); } if (r && r.blocked) { console.log('macro stopped at a blocked ' + s.kind + ' step'); break; } } }
+    finally { macroBusy = false; macroDepth--; }
     return;
   }
   if (a.type === 'ha') {
@@ -2312,9 +2329,9 @@ async function runStep(step) {
       else if (value === 'monitor') enterMonitorMode();   // hand the device screen to Windows; return via the tray
       else if (value === 'config') openConfigWindow();
       break;
-    case 'paste_text': pasteText(value); break;
-    case 'key': mediaKeys.tapCombo(value); break;
-    case 'text': if (!mediaKeys.typeString(value)) pasteText(value); break;   // type literally; fall back to clipboard paste
+    case 'paste_text': if (process.platform === 'darwin') return macPasteTile(value); pasteText(value); break;
+    case 'key': if (process.platform === 'darwin') return macKeyStep('key', value); mediaKeys.tapCombo(value); break;
+    case 'text': if (process.platform === 'darwin') return macKeyStep('text', value); if (!mediaKeys.typeString(value)) pasteText(value); break;   // type literally; fall back to clipboard paste
     case 'delay': await sleep(Math.max(0, Math.min(60000, parseInt(value, 10) || 0))); break;
     case 'ahk': ahk.run(value, { ahkPath: appSettings().ahkPath }); break;   // AutoHotkey script (inline or .ahk path), Windows-only
     case 'routine': runRoutine(value); break;   // switch to the AI Chat page and send the saved prompt
@@ -2322,6 +2339,58 @@ async function runStep(step) {
   }
 }
 
+// macOS paste tiles and macro key/text steps (#1639/#1642): macOS decides per app whether our keystrokes
+// arrive (27.3+ "chosen apps"), and drops them silently otherwise, so each action is checked right before
+// its keys by the add-on (macPaste.keyAccess), never prompting. A blocked action always says so on the
+// panel and returns { blocked: true }; Settings → Hardware → macOS permissions (whose buttons open macOS's
+// exact page) is opened for it at most once a minute. Nothing is ever retried or replayed.
+// Macro key combos go through the add-on (macPaste.keyCombo) and macro text through the gated paste.
+// Media/volume/light keys (in a macro or not), meeting hotkeys and the knob's mouse still go through
+// robotjs and its own Accessibility check: how "chosen apps" treats those system events is not established.
+const MAC_KEY_NAV_EVERY_MS = 60000;
+let macKeyNavAt = -Infinity;
+function macKeyText(what, r) {
+  const why = r.reason === 'accessibility' ? 'macOS hasn\'t allowed Bedrock Panel to press keys in other apps'
+    : r.reason === 'not-listed' ? '“' + r.app + '” isn\'t one of the apps you allowed Bedrock Panel to control'
+    : r.reason === 'no-addon' ? 'part of this copy of Bedrock Panel is missing'
+    : r.reason === 'check-failed' ? 'Bedrock Panel couldn\'t check what macOS allows'
+    : r.reason === 'own-window' ? 'a Bedrock Panel window is in front'
+    : r.reason === 'unsupported' ? "that key isn't one Bedrock Panel can press on the Mac"
+    : 'the keystroke failed';
+  return 'Couldn\'t ' + what + ': ' + why + '.';
+}
+function macKeyBlocked(what, r, inMacro) {
+  console.log('[keys] ' + what + ' blocked: ' + r.reason + (r.app ? ' (' + r.app + ')' : ''));
+  panelNotice(macKeyText(what, r) + (inMacro ? ' Macro stopped.' : ''));
+  // Only macOS's own refusal is fixed on the permission block. A missing or broken add-on (no-addon,
+  // check-failed), a failed keystroke or our own window in front is not, so those get the notice only.
+  if (['accessibility', 'not-listed'].includes(r.reason) && Date.now() - macKeyNavAt >= MAC_KEY_NAV_EVERY_MS) {
+    macKeyNavAt = Date.now();
+    openSettingsTab('mac-permissions');
+  }
+  return { ok: false, blocked: true, reason: r.reason, app: r.app };
+}
+let macroDepth = 0;   // >0 while runAction walks a macro's steps (only changes the notice's wording)
+// what: the notice's verb. A macro's text step comes here too: the exact text goes on the clipboard and
+// is pasted (gated), which keeps every character, emoji included, unlike typing it key by key.
+async function macPasteTile(value, what) {
+  if (typeof value !== 'string' || value === '') return;
+  setupMacPaste();
+  const r = await macPaste.pasteTile(value);
+  return r.ok ? r : macKeyBlocked(what || 'paste', r, macroDepth > 0);
+}
+async function macKeyStep(kind, value) {
+  if (typeof value !== 'string' || value === '') return;
+  if (kind === 'text') return macPasteTile(value, 'type the text');
+  setupMacPaste();
+  const what = 'press ' + value;
+  // Media and keyboard-light keys are system events with no app in front to check: unchanged (robotjs).
+  if (require('./macPaste').isSystemKey(parseCombo(value).key)) return mediaKeys.tapCombo(value) ? { ok: true } : macKeyBlocked(what, { reason: 'error' }, macroDepth > 0);
+  const g = macPaste.keyAccess();
+  if (!g.ok) return macKeyBlocked(what, g, macroDepth > 0);
+  const r = macPaste.keyCombo(value);   // the add-on, like Cmd+V: private source, session tap
+  return r.ok ? r : macKeyBlocked(what, r, macroDepth > 0);
+}
 // Paste-text tile: write the configured text to the Windows clipboard, then synthesize Ctrl+V into the
 // active foreground window. Clipboard.writeText is built into Electron; the Ctrl+V keystroke uses the
 // existing media-keys backend (robotjs via @jitsi/robotjs). Note: this overwrites the user's clipboard.
@@ -2499,9 +2568,216 @@ const LUCIDTYPE_DEFAULTS = { micDevice: '', notifyColorChange: false, notifyBeep
   // Phase 2 — cleanup/rewrite AI
   aiBackend: 'claude', useEndpoint: false, endpoint: '', endpointKey: '', overrideModel: false, model: '', aiTimeoutMs: 30000,
   cleanupHotkey: '', cleanupPrompt: '', rewriteHotkey: '', rewriteMode: 'professional', rewriteCustomPrompt: '',
-  rewritePromptProfessional: '', rewritePromptConcise: '', rewritePromptConfident: '' };
+  rewritePromptProfessional: '', rewritePromptConcise: '', rewritePromptConfident: '',
+  // Hands-free dictation (docs/handsfree-dictation-contract.md): mode, polished finish, bar position.
+  ...LTM.DEFAULTS };
 function lucidtypeGrid() { return (config.grids || []).find(x => x && x.kind === 'app' && x.app === 'lucidtype') || null; }
 function lucidtypeSettings() { const g = lucidtypeGrid(); return Object.assign({}, LUCIDTYPE_DEFAULTS, (g && g.options) || {}); }
+// ---- Hands-free dictation ----
+// An Editor save replaces the whole config with the editor's copy, which may predate a tray mode
+// change or a drag. The editor never edits barPos, so the live one always wins; the live mode wins
+// unless the editor's own dropdown was changed (it sends lucidModeTouched).
+function mergeLiveLucidOptions(prevCfg, newCfg) {
+  const touched = !!newCfg.lucidModeTouched;
+  delete newCfg.lucidModeTouched;
+  const find = c => ((c && c.grids) || []).find(x => x && x.kind === 'app' && x.app === 'lucidtype');
+  const was = find(prevCfg), now = find(newCfg);
+  if (!was || !now) return;
+  const wo = was.options || {};
+  if (!now.options) now.options = {};
+  // Never edited in the editor, so the live one always wins.
+  if (LTM.KEYS.barPos in wo) now.options[LTM.KEYS.barPos] = wo[LTM.KEYS.barPos];
+  if (!touched && LTM.KEYS.mode in wo) now.options[LTM.KEYS.mode] = wo[LTM.KEYS.mode];
+}
+function lucidMode() { return LTM.validMode(lucidtypeSettings().dictationMode); }
+// The one writer of the hands-free settings (tray mode, drag, Reset). main is single-threaded, so a
+// read-modify-write here can't interleave with another; an Editor save merges these live values (#26).
+function setLucidOption(key, value) {
+  const g = lucidtypeGrid();
+  if (!g) return false;
+  const modeWas = lucidMode();
+  if (!g.options) g.options = {};
+  g.options[key] = value;
+  saveConfig();
+  if (key === LTM.KEYS.mode) { refreshTray(); offerPasteSetup(modeWas, lucidMode()); }
+  return true;
+}
+function lucidHandsfreeSettings() {
+  const s = lucidtypeSettings();
+  return { mode: lucidMode(), finish: LTM.validFinish(s.handsfreeFinish), style: LTM.validStyle(s.handsfreeStyle),
+    customAvailable: !!String(s.rewriteCustomPrompt || '').trim() };
+}
+// The dictation hotkey. A running recording (either kind) is always stopped by the next press, even
+// if the mode was changed meanwhile; otherwise the mode picks which kind starts.
+function onDictationHotkey() {
+  if (lucidHandsfree && lucidHandsfree.isActive()) return lucidHandsfree.toggle();
+  if (lucidDictation && lucidDictation.isDictating()) return toggleLucidDictation();
+  if (LTM.isHandsfree(lucidMode()) && lucidHandsfree) return lucidHandsfree.toggle();
+  toggleLucidDictation();
+}
+// Paste at the cursor of whatever app is in front. The text always lands on the clipboard first, so
+// when the keystroke can't be sent (no Accessibility on the Mac, no /dev/uinput on Linux) the user can
+// still paste it themselves, and the bar says why (#paste never silent).
+// isCurrent (optional) is checked right before the keystroke: hands-free's X can land in the 30 ms gap.
+function pasteAtCursor(text, isCurrent) {
+  // The Mac's own rules and setup (macPaste.js), always: the keys below know nothing of "Clipboard only".
+  if (process.platform === 'darwin') {
+    setupMacPaste();
+    return macPaste.paste(text, isCurrent).then(r => {
+      // It has led to the setup already, so a setup offer still waiting must not pop up after it.
+      if (['accessibility', 'no-addon', 'check-failed'].includes(r.reason)) pasteOfferPending = false;
+      return r;
+    });
+  }
+  const ready = (mediaKeys && typeof mediaKeys.pasteReadiness === 'function') ? mediaKeys.pasteReadiness() : { ok: true };
+  return clipboardWrite(text).then(() => {
+    if (!ready || !ready.ok) return { ok: false, reason: (ready && ready.reason) || 'unavailable' };
+    return new Promise(res => setTimeout(() => {
+      if (typeof isCurrent === 'function' && !isCurrent()) return res({ ok: false, reason: 'cancelled' });
+      let sent;
+      try { sent = mediaKeys.pasteShortcut(); } catch (e) { console.log('[lucidtype] paste keystroke error: ' + e.message); sent = false; }
+      res(sent === false ? { ok: false, reason: 'error' } : { ok: true });
+    }, 30));
+  }, e => { console.log('[lucidtype] clipboard write failed: ' + e.message); return { ok: false, reason: 'error' }; });
+}
+// The Mac's pasting, the same as LucidType's: macPaste.js (the rules) + lucidtypePasteSetup.js (the window
+// that takes the user to the permission). Both null off the Mac.
+let macPaste = null, pasteSetup = null;
+// "Paste for me" ('') or "Clipboard only" ('clipboard'): one choice for the whole app, not a page's option.
+// Only the Pasting window changes it, saved right away; false = it couldn't be saved, so it didn't change.
+function lucidPasteMethod() { return require('./lucidtypePasteSetup').validMethod((config.settings || {}).handsfreePaste); }
+function setLucidPasteMethod(v) {
+  if (!config.settings) config.settings = {};
+  const previous = config.settings.handsfreePaste;
+  config.settings.handsfreePaste = v;
+  if (saveConfig()) return true;
+  config.settings.handsfreePaste = previous;
+  return false;
+}
+// An editor Save carries the editor's copy of the settings, which may predate the choice above.
+function keepLivePasteMethod(prevCfg, newCfg) {
+  const live = (prevCfg.settings || {}).handsfreePaste;
+  if (live === undefined) delete newCfg.settings.handsfreePaste; else newCfg.settings.handsfreePaste = live;
+}
+function setupMacPaste() {
+  if (process.platform !== 'darwin' || macPaste) return;
+  const { createPasteSetup, appLocation, CLIPBOARD_ONLY } = require('./lucidtypePasteSetup');
+  const log = msg => console.log('[lucidtype] ' + msg);
+  macPaste = require('./macPaste').createMacPaste({
+    log, clipboardWrite,
+    clipboardOnly: () => lucidPasteMethod() === CLIPBOARD_ONLY,
+    pasteIntoSelf: () => {
+      const w = BrowserWindow.getFocusedWindow();
+      // The setup window has no text box: pasting there would lose the text without a word.
+      if (!w || pasteSetup.isWindow(w)) return false;
+      w.webContents.paste();
+      return true;
+    },
+    openSetup: how => pasteSetup.open(how),
+  });
+  pasteSetup = createPasteSetup({ BrowserWindow, screen, macPaste, log,
+    getMethod: lucidPasteMethod,
+    setMethod: setLucidPasteMethod,
+    busy: lucidBusy,
+    openPage: () => macPermissions.openSettings('accessibility'),
+    openDownload: () => openExternalUrl(require('./updater').releasePageUrl(app.getVersion()) || 'https://github.com/TeeJS/bedrock-panel/releases'),
+    location: () => appLocation(path.resolve(app.getPath('exe'), '..', '..', '..'), app.getPath('home')),
+    dark: () => nativeTheme.shouldUseDarkColors });
+}
+// A dictation, or its text on the way to the cursor: a window opening now would catch the paste.
+function lucidBusy() { return !!((lucidHandsfree && lucidHandsfree.isBusy()) || (lucidDictation && lucidDictation.isDictating())); }
+// Hands-free just got switched on (tray or editor): if the Mac would block its paste, say so, once
+// nothing is being dictated. Called again, without arguments, whenever a dictation ends.
+let pasteOfferPending = false;
+function offerPasteSetup(was, now) {
+  if (!pasteSetup) return;
+  if (now !== was) pasteOfferPending = LTM.isHandsfree(now);
+  if (!pasteOfferPending || lucidBusy() || (lucidHandsfree && lucidHandsfree.isActive())) return;   // not over the bar's message either
+  pasteOfferPending = false;
+  pasteSetup.openIfNeeded();
+}
+// A button on a recording-bar message (LTM.ACTIONS).
+function onLucidMessageAction(id) {
+  if (id === LTM.ACTIONS.pasteSetup.id && pasteSetup) pasteSetup.open('page');
+  // The same allowlisted route the page's notice button uses (openSettingsTab), cold or warm.
+  else if (id === LTM.ACTIONS.sttSettings.id && !openSettingsTab('ttsstt')) console.log('[lucidtype] could not open Settings → TTS/STT');
+  else if (id === LTM.ACTIONS.typingAccess.id && !openSettingsTab('hardware-typing')) console.log('[lucidtype] could not open Settings → Hardware → Typing');
+}
+// The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
+function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
+function resetLucidBar() {
+  const moved = lucidBar ? lucidBar.resetPosition() : (setLucidOption(LTM.KEYS.barPos, null), false);
+  console.log('[lucidtype] recording bar: position reset to the bottom centre');
+  if (!moved) notifyUser(LTM.TEXT.resetNoticeTitle, LTM.TEXT.resetNotice);
+}
+// Tray items (Dictation mode submenu + Reset), built by lucidtypeTray.js.
+function lucidTrayItemsSafe() {
+  try {
+    return require('./lucidtypeTray').lucidTrayItems({ hasPage: !!lucidtypeGrid(), mode: lucidMode(),
+      setMode: v => setLucidOption(LTM.KEYS.mode, LTM.validMode(v)), resetBar: resetLucidBar });
+  } catch (e) { return []; }
+}
+// Hands-free controller + recording bar, created once lucidDictation exists.
+// Builds the recording bar host. Returns null (and logs) if it can't; the caller retries on the
+// next hands-free start, so a one-off failure doesn't disable hands-free until a restart.
+function createLucidBar() {
+  try {
+    const { createBarWindow } = require('./lucidtypeBarWindow');
+    return createBarWindow({
+      preload: path.join(__dirname, 'lucidtype-bar-preload.js'),
+      url: 'file://' + path.join(__dirname, 'lucidtype-bar.html').replace(/\\/g, '/'),
+      activeDisplay: lucidBarDisplay,
+      getPos: () => LTM.validBarPos(lucidtypeSettings().barPos),
+      savePos: pos => setLucidOption(LTM.KEYS.barPos, pos ? LTM.validBarPos(pos) : null),
+      onAction: a => { if (lucidHandsfree) lucidHandsfree.onBarAction(a); },
+      noActivate: win => { try { return require('./macNoActivate').preventActivation(win); } catch (e) { return false; } },
+      log: msg => console.log('[lucidtype] recording bar: ' + msg),
+    });
+  } catch (e) { console.log('[lucidtype] recording bar unavailable: ' + e.message); return null; }
+}
+function setupLucidHandsfree() {
+  if (!lucidDictation || lucidHandsfree) return;
+  try { setupMacPaste(); } catch (e) { console.log('[lucidtype] Mac pasting setup unavailable: ' + e.message); }
+  lucidBar = createLucidBar();
+  // Fail closed (room #1534): there is no invisible stand-in bar. If the bar can't be built or
+  // shown, show() says so, the controller records nothing and tells the user, and the next press
+  // tries again.
+  const bar = {
+    show: st => {
+      if (!lucidBar) lucidBar = createLucidBar();
+      return lucidBar ? lucidBar.show(st) : false;
+    },
+    setState: st => { if (lucidBar) lucidBar.setState(st); },
+    setLevel: v => { if (lucidBar) lucidBar.setLevel(v); },
+    hide: () => { if (lucidBar) lucidBar.hide(); },
+  };
+  lucidHandsfree = createHandsfree({
+    settings: lucidHandsfreeSettings,
+    endpoints: () => lucidtypeVoiceEndpoints(),
+    capture: lucidDictation,
+    transform: lucidRunTransform,
+    paste: pasteAtCursor,
+    onMessageAction: onLucidMessageAction,
+    bar,
+    // A notification, or an app dialog when one can't be shown (lucidtypeBarNotice.js).
+    onBarFailed: require('./lucidtypeBarNotice').createBarFailureNotice({
+      notify: onFailed => {
+        if (!Notification.isSupported()) return false;
+        const n = new Notification({ title: LTM.TEXT.barFailedTitle, body: LTM.TEXT.barFailed, silent: true });
+        n.on('failed', (_e, err) => onFailed(String(err)));   // Windows reports a toast it couldn't show
+        n.show();
+        return true;
+      },
+      showDialog: () => dialog.showMessageBox({ type: 'warning', title: 'Bedrock Panel',
+        message: LTM.TEXT.barFailedTitle, detail: LTM.TEXT.barFailed, buttons: ['OK'], noLink: true }),
+      log: msg => console.log('[lucidtype] ' + msg),
+      dialogOnly: process.platform === 'darwin',
+    }),
+    look: () => effectiveTheme(lucidtypeGrid()),
+    onActive: on => { setLucidTrayRecording(on); if (!on) offerPasteSetup(); },
+    log: msg => console.log('[lucidtype] ' + msg),
+  });
+}
 // STT/TTS endpoints for dictation: the lucidtype page's per-page override (Advanced settings) over the
 // global config.settings.voice.
 function lucidtypeVoiceEndpoints() { return voiceConfig.resolveLucidEndpoints(config.settings, config.grids, process.platform, builtInSpeechInstalled()); }
@@ -2511,7 +2787,7 @@ function lucidStateForPanel() {
   const ep = lucidtypeVoiceEndpoints();
   const s = lucidtypeSettings();
   return { dictating: !!st.dictating, transcript: st.transcript || '', seq: st.seq || 0,
-    notice: st.notice || '', noticeLevel: st.noticeLevel || '',
+    notice: st.notice || '', noticeLevel: st.noticeLevel || '', noticeAction: st.noticeAction || '',
     review: st.review || { active: false }, rewriteMode: s.rewriteMode || 'professional',
     sttHost: ep.sttHost, sttPort: ep.sttPort, mic: s.micDevice || '', micDef: audioDefaults().micLabel };
 }
@@ -2617,6 +2893,7 @@ function onLucidState(st) {
     setLucidTrayRecording(true);
   } else if (!now && lucidWasDictating) {
     setLucidTrayRecording(false);
+    offerPasteSetup();
   }
   lucidWasDictating = now;
 }
@@ -3590,6 +3867,19 @@ function createWelcomeWindow() {
   welcomeWin.on('closed', () => { welcomeWin = null; });
 }
 
+// Settings tabs a message may open directly (T.J.'s rule: take the user to the setting,
+// never tell them where it is). Each id is a tab in config.js's settings view.
+const OPENABLE_SETTINGS_TABS = ['ttsstt', 'hardware-typing', 'mac-permissions'];   // 'hardware-typing': Hardware → Typing (Linux); 'mac-permissions': Hardware → macOS permissions
+// Opens (or raises) the editor on one Settings tab. False for an id that isn't allowlisted.
+function openSettingsTab(tab) {
+  if (!OPENABLE_SETTINGS_TABS.includes(tab)) return false;
+  openConfigWindow();
+  const wc = configWin && !configWin.isDestroyed() ? configWin.webContents : null;
+  if (!wc) return false;
+  const go = () => { try { wc.send('openSettingsTab', tab); } catch (e) {} };
+  if (wc.isLoading()) wc.once('did-finish-load', go); else go();
+  return true;
+}
 function openConfigWindow() {
   if (configWin && !configWin.isDestroyed()) { configWin.show(); configWin.focus(); return; }
   const wa = screen.getPrimaryDisplay().workArea;   // full usable screen height (minus taskbar)
@@ -3776,12 +4066,43 @@ function registerHotkey(combo, label, fn) {
     // Successes are logged too (one line per combo, on launch and every editor save), so main.log
     // shows exactly which combos are live rather than only the ones that failed.
     console.log(ok ? 'shortcut registered:' : 'shortcut already in use, not registered:', combo, label);
-  } catch (e) { console.log('shortcut register error:', combo, '-', e.message); }
+    if (!ok) hotkeyFailures.add(combo, label);
+  } catch (e) { console.log('shortcut register error:', combo, '-', e.message); hotkeyFailures.add(combo, label); }
+}
+// Opens (or raises) the editor on the page or Settings tab that holds this hotkey. The editor finds
+// the owner itself from its own copy of the config ('hotkey:<combo>' on the Settings-tab channel,
+// which already waits for a cold editor to finish starting).
+function openHotkeyInEditor(combo) {
+  openConfigWindow();
+  const wc = configWin && !configWin.isDestroyed() ? configWin.webContents : null;
+  if (!wc) return false;
+  const go = () => { try { wc.send('openSettingsTab', 'hotkey:' + combo); } catch (e) {} };
+  if (wc.isLoading()) wc.once('did-finish-load', go); else go();
+  return true;
+}
+// After every registration pass: the editor's boxes and the tray menu show which hotkeys failed, and
+// a failure the user hasn't heard about yet gets one notice whose click opens the editor on it.
+function reportHotkeyFailures() {
+  const list = hotkeyFailures.list();
+  try { if (configWin && !configWin.isDestroyed()) configWin.webContents.send('hotkeyFailures', list.map(f => f.combo)); } catch (e) {}
+  try { refreshTray(); } catch (e) {}
+  const fresh = hotkeyFailures.takeNew();
+  const notice = HKF.noticeFor(fresh);
+  if (!notice) return;
+  console.log('[shortcuts] not working: ' + fresh.map(f => f.combo + ' ' + f.label).join('; '));
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title: notice.title, body: notice.body, silent: true });
+    n.on('click', () => openHotkeyInEditor(fresh[0].combo));
+    n.on('failed', (_e, err) => console.log('[notify] not delivered: ' + err));
+    n.show();
+  } catch (e) { console.log('[shortcuts] notice failed: ' + (e && e.message)); }
 }
 // Per-page global hotkeys: register each page's `shortcut` so pressing it (system-wide) jumps the panel
 // to that page. Re-applied on launch and after every editor save; a combo another app owns just fails to
 // register (logged). Requires app-ready.
 function applyShortcuts() {
+  hotkeyFailures.begin();
   try { shortcuts.unregisterAll(); } catch (e) {}
   for (const g of (config.grids || [])) {
     registerHotkey(g.shortcut, '-> ' + g.id, () => {
@@ -3829,12 +4150,13 @@ function applyShortcuts() {
   // LucidType dictation hotkeys: toggle dictation + apply text. Global (fire regardless of focus) so
   // dictation starts from any app and Apply pastes into whatever window is foreground.
   const lt = lucidtypeSettings();
-  registerHotkey(lt.dictationHotkey, '-> lucidtype dictation', () => toggleLucidDictation());
+  registerHotkey(lt.dictationHotkey, '-> lucidtype dictation', () => onDictationHotkey());   // page dictation or hands-free, by mode
   registerHotkey(lt.applyHotkey, '-> lucidtype apply', () => lucidApply('hotkey'));
   registerHotkey(lt.cleanupHotkey, '-> lucidtype cleanup', () => { if (lucidDictation) lucidDictation.runCleanup(); });
   registerHotkey(lt.rewriteHotkey, '-> lucidtype rewrite', () => { if (lucidDictation) lucidDictation.runRewrite(); });
   registerSlideHotkeys();   // last, after the unregisterAll above, so a settings change re-arms them
   try { shortcuts.apply(); } catch (e) { console.log('[shortcuts] apply failed: ' + (e && e.message)); }
+  reportHotkeyFailures();
 }
 // Slide-capture global hotkeys (toggle capture / select window / manual capture). Registered as part
 // of applyShortcuts() so an editor save re-applies them; only while the feature is enabled and a combo
@@ -4077,6 +4399,8 @@ function trayMenu() {
     ...(appUpdater ? appUpdater.trayItems() : []),
     { type: 'separator' },
     { label: 'Open editor', click: () => openConfigWindow() },
+    ...hotkeyFailures.combos().slice(0, 5).map(c => ({ label: HKF.trayLabel(c), click: () => openHotkeyInEditor(c) })),   // each opens the editor on that hotkey
+    ...lucidTrayItemsSafe(),   // LucidType: Dictation mode submenu (+ Reset recording bar position in hands-free modes)
     { label: micState ? 'Mic: on — click to disable' : 'Mic: off — click to enable', click: () => toggleMic() },
     { label: ringOn ? 'Knob ring: on — click to turn off' : 'Knob ring: off — click to turn on', click: () => toggleKnobRing() },
   ];
@@ -4209,8 +4533,7 @@ function createTray() {
   try {
     img = nativeImage.createFromBuffer(fs.readFileSync(path.join(__dirname, 'icon.png')));
     if (process.platform === 'darwin') {
-      img = img.resize({ width: 18, height: 18 });   // macOS menu bar wants a small icon — the raw 256px app logo rendered as an oversized blob by the notch
-      img.setTemplateImage(true);                      // monochrome menu-bar glyph that adapts to light/dark (macOS HIG)
+      img = require('./macTrayIcon').macTrayIcon(nativeImage, img);   // small, and a shape that adapts to a light or dark menu bar
     }
   } catch (e) { img = nativeImage.createEmpty(); }
   trayImgNormal = img;
@@ -4329,6 +4652,7 @@ app.whenReady().then(async () => {
       onLucidApply: lucidApply, onLucidEdit: onLucidEditRequest, onLucidSetMic: onLucidSetMicRequest,
       onLucidCleanup: onLucidCleanupRequest, onLucidRewrite: onLucidRewriteRequest,
       onLucidReview: onLucidReviewRequest, onLucidSetMode: onLucidSetModeRequest,
+      onLucidOpenSetting: tab => ({ ok: openSettingsTab(String(tab || '')) }),
       getShortcuts: keyboardShortcutsSnapshot,
       getPages: pagesSnapshot, onGoto: gotoPageFromMenu,
       discordApp: discordAppHost,
@@ -4543,6 +4867,10 @@ app.whenReady().then(async () => {
         log: msg => console.log('[lucidtype] ' + msg),
       });
       lucidDictation.ensureWindow();   // arm the hidden window so a hotkey can start dictation instantly
+      setupLucidHandsfree();
+      ipcMain.on('lucid-level', (e, v) => {   // hands-free: the capture's own level feeds the bar's meter
+        if (lucidDictation && lucidDictation.ownsSender(e.sender)) lucidDictation.onLevel(v);
+      });
       // Only the current capture window is serviced (a rebuilt window's dead predecessor is ignored).
       ipcMain.on('lucid-pcm', (e, bytes) => {
         if (!lucidDictation || !lucidDictation.ownsSender(e.sender)) return;
@@ -4810,6 +5138,7 @@ app.whenReady().then(async () => {
       selectedSttModel: v.linuxSttModel || (installer.installedSttModels()[0] || ''),
       sttCatalog: cat.sttModels(),
       running: linuxSpeech.isReady(),
+      starting: linuxSpeech.isStarting(),
       serving: linuxSpeech.servingHalves(),
       usingExistingServer: linuxSpeech.deferredToExisting(),
       failure: linuxSpeech.failure(),
@@ -4848,6 +5177,14 @@ app.whenReady().then(async () => {
     applyLinuxSpeech();
     return ok;
   }
+  // "Try again" after the helper failed or stopped unexpectedly: an explicit restart, never automatic.
+  // stop() clears the failure; applyLinuxSpeech() starts it only if the settings still want it.
+  ipcMain.handle('retryLinuxSpeech', (e) => {
+    if (!isFrom(e, configWin) || process.platform !== 'linux') return { ok: false };
+    linuxSpeech.stop();
+    applyLinuxSpeech();
+    return { ok: true };
+  });
   ipcMain.handle('installLinuxSpeechVoice', (e, voiceId) => runLinuxSpeechInstall(e, voiceId, (id, cb) => speechInstaller().install(id, cb), 'linuxVoice', 'voice'));
   // Listening is its own download and its own button: someone who only wants a voice should not be
   // made to fetch a recognition model, or the reverse.
@@ -4972,9 +5309,20 @@ app.whenReady().then(async () => {
     // Installed by the deb's postinst, or by hand. Either location counts as active.
     const installed = ['/usr/lib/udev/rules.d/' + RULE, '/etc/udev/rules.d/' + RULE]
       .find(p => { try { return fs.existsSync(p); } catch (err) { return false; } }) || null;
-    return { source, installed, managed: !!installed && installed.startsWith('/usr/lib/') };
+    // typing: the virtual keyboard's REAL state (not inferred from the rule) and whether this install has the fix.
+    return { source, installed, managed: !!installed && installed.startsWith('/usr/lib/'), typing: linuxTypingAccess ? linuxTypingAccess.status() : null };
   });
+  // Linux: the authenticated "Fix typing access" (polkit asks for the password; we never see it). It only
+  // reports whether LATER typing works; a paste that already failed is never replayed.
+  ipcMain.handle('linuxTyping:fix', (e) => {
+    if (!isFrom(e, configWin) || !linuxTypingAccess) return { ok: false, status: 'unavailable', message: 'This install has no typing-access fix.' };
+    return linuxTypingAccess.run().catch(err => ({ ok: false, status: 'failed', message: 'The fix did not finish: ' + (err && err.message) }));
+  });
+  // Linux: try the virtual keyboard again without privileges (after the rule was installed by hand).
+  ipcMain.handle('linuxTyping:recheck', (e) => (isFrom(e, configWin) && linuxTypingAccess) ? linuxTypingAccess.recheck() : { started: false });
   ipcMain.handle('getAppVersion', (e) => isFrom(e, configWin) ? app.getVersion() : null);
+  // Hotkeys the OS refused on the latest pass, for the editor's "Not working" line under each box.
+  ipcMain.handle('getHotkeyFailures', (e) => isFrom(e, configWin) ? { combos: hotkeyFailures.combos(), text: HKF.FIELD_TEXT } : { combos: [], text: '' });
   // App updates (updater.js): status for Settings > Software > Updates, a manual check, reopen the prompt.
   ipcMain.handle('updates:getStatus', (e) => (isFrom(e, configWin) && appUpdater) ? appUpdater.getStatus() : null);
   ipcMain.handle('updates:checkNow', (e) => (isFrom(e, configWin) && appUpdater) ? appUpdater.checkNow() : { started: false });
@@ -5273,6 +5621,9 @@ app.whenReady().then(async () => {
     if (previousDiscordApplicationId !== discordApplicationId(newCfg.settings.discord)
       && newCfg.settings.oauth && newCfg.settings.oauth.tokens) delete newCfg.settings.oauth.tokens.discord;
     newCfg.settings.obs = normalizeObsSettings(newCfg.settings.obs);
+    keepLivePasteMethod(previousConfig, newCfg);
+    mergeLiveLucidOptions(previousConfig, newCfg);   // keep a tray mode change / bar drag made while the editor was open (#26)
+    const lucidModeWas = lucidMode();
     config = newCfg;
     if (config.grids.some(g => g.id === active)) config.activeGridId = active;
     else if (!config.grids.some(g => g.id === config.activeGridId)) config.activeGridId = (config.grids[0] || {}).id || null;
@@ -5280,6 +5631,7 @@ app.whenReady().then(async () => {
     const saved = saveConfig();
     editorSaveInFlight = false;
     if (!saved) { config = previousConfig; return { ok: false, error: 'secure persistence failed' }; }
+    offerPasteSetup(lucidModeWas, lucidMode());
     if (githubClientChanged) { oauthHandler.clearRefresh('github'); oauthHandler.cancelDeviceFlow('github'); }
     if (githubClientChanged || githubSettingsChanged) { try { sysserver.clearGitHubCapability(); } catch (error) {} }
     if (appUpdater) appUpdater.applySettings();                 // automatic updates on/off, betas
@@ -5586,7 +5938,23 @@ app.whenReady().then(async () => {
   });
   // macOS permissions block (Settings → Hardware): status, OS prompts on request, and System Settings
   // deep links. Feature code prompts lazily on first use; nothing here runs at startup.
-  ipcMain.handle('getMacPermissions', (e) => { if (!isFrom(e, configWin)) return null; return macPermissions.status(); });
+  // The editor's hands-free dropdowns read their labels from lucidtypeModes.js (one source of names).
+  ipcMain.handle('getLucidModes', (e) => {
+    if (!isFrom(e, configWin)) return null;
+    return JSON.parse(JSON.stringify({ KEYS: LTM.KEYS, MODES: LTM.MODES, FINISHES: LTM.FINISHES, STYLES: LTM.STYLES, DEFAULTS: LTM.DEFAULTS, TEXT: LTM.TEXT }));
+  });
+  // The LucidType page's "Pasting" line (Mac): what it is set to and whether macOS allows it; the button
+  // opens the setup window. null off the Mac, so the line isn't drawn.
+  ipcMain.handle('getLucidPaste', (e) => (isFrom(e, configWin) && macPaste ? { method: lucidPasteMethod(), permission: macPaste.permission(), busy: lucidBusy() } : null));
+  ipcMain.handle('openLucidPasteSetup', (e) => { if (!isFrom(e, configWin) || !pasteSetup || lucidBusy()) return false; pasteSetup.open(false); return true; });
+  ipcMain.handle('getMacPermissions', async (e) => {
+    if (!isFrom(e, configWin)) return null;
+    const st = await macPermissions.status();
+    // Keystrokes into other apps (paste tiles, macro keys/text, hands-free paste): the add-on's answer,
+    // which tells "every app" from "the apps you chose" (macOS 27.3+); the Accessibility check can't.
+    if (st && st.supported) { setupMacPaste(); st.keystrokes = macPaste.permission(); st.keystrokesCanPrompt = !!macPaste.canPrompt(); }
+    return st;
+  });
   ipcMain.handle('requestMacPermission', (e, kind) => { if (!isFrom(e, configWin)) return { ok: false, reason: 'unauthorized' }; return macPermissions.request(String(kind || '')); });
   ipcMain.handle('openMacPrivacyPane', (e, kind) => { if (!isFrom(e, configWin)) return false; return macPermissions.openSettings(String(kind || '')); });
   ipcMain.handle('openWelcome', (e) => { if (!isFrom(e, configWin)) return false; createWelcomeWindow(); return true; });
