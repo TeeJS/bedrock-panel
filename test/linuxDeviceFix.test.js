@@ -177,10 +177,12 @@ test('runner: a deadline does not claim the process stopped, and blocks a second
   assert.strictEqual(r.status, 'timeout');
   assert.ok(!/No password/.test(r.message), 'does not guess why');
   assert.strictEqual(proc.killCalls, 1);
+  assert.strictEqual(fix.running(), true, 'still running after the deadline: the process is owned');
   const again = await fix.run();           // kill failed, process still alive
   assert.strictEqual(again.status, 'busy');
   assert.strictEqual(spawned, 1);
   proc.emit('exit', 126, null);            // the late exit finally arrives
+  assert.strictEqual(fix.running(), false);
   const next = await fix.run();
   assert.strictEqual(spawned, 2);
   assert.notStrictEqual(next.status, 'busy');

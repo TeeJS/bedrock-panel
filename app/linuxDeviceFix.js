@@ -110,7 +110,7 @@ function createDeviceFix(options) {
       if (!inFlight) inFlight = doRun().finally(() => { inFlight = null; });
       return inFlight;
     },
-    running() { return !!inFlight; },
+    running() { return !!inFlight || owned; },
   };
 }
 
