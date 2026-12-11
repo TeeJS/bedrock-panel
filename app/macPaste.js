@@ -11,7 +11,7 @@
  *   reason 'accessibility'    macOS blocks us: nothing was pressed, and the setup opens by itself
  *   reason 'not-listed'       27.3+ "choose apps" and this app isn't chosen: Cmd+V was still tried, since
  *                             macOS's per-app answer may be wrong and a blocked keystroke is just dropped.
- *                             Said at most once a minute per app; in between it counts as pasted (ok)
+ *                             Said at most once a minute per app; in between the result is marked `quiet`
  *   reason 'no-addon'         this copy of the app has no working add-on: nothing was pressed
  *   reason 'check-failed'     the add-on couldn't say what macOS allows: our fault, so never blamed on macOS
  *   reason 'cancelled' / 'error'
@@ -99,7 +99,8 @@ function createMacPaste(options) {
     if (!call('pasteCmdV', false)) return { ok: false, reason: 'error' };
     if (listed) return { ok: true };
     log('"' + front.name + '" (' + front.bundleId + ') is not among the apps chosen for Bedrock Panel; tried anyway');
-    return noticeDue(front.name) ? { ok: false, reason: 'not-listed', app: front.name } : { ok: true };
+    const result = { ok: false, reason: 'not-listed', app: front.name };
+    return noticeDue(front.name) ? result : { ...result, quiet: true };   // said a moment ago
   }
 
   return { supported, permission, canPrompt, canControl, request, frontmost, paste };

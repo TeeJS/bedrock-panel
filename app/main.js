@@ -2635,7 +2635,7 @@ function offerPasteSetup(was, now) {
 }
 // A button on a recording-bar message (LTM.ACTIONS).
 function onLucidMessageAction(id) {
-  if (id === LTM.ACTIONS.pasteSetup.id && pasteSetup) pasteSetup.open(true);
+  if (id === LTM.ACTIONS.pasteSetup.id && pasteSetup) pasteSetup.open('page');
 }
 // The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
 function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }

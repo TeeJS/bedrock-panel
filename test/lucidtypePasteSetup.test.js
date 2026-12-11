@@ -15,7 +15,7 @@ test('view: each state shows what is needed and no more', () => {
   assert.deepEqual(need.buttons.map(b => b.id), ['open']);
   assert.match(need.steps[0], /the Applications folder/);
   const old = view({ ...base, canPrompt: true });   // before macOS 27.3
-  assert.deepEqual([old.steps.length, old.buttons[0].id], [1, 'allow']);
+  assert.deepEqual([old.steps.length, old.buttons.map(b => b.id), old.buttons.map(b => !!b.primary)], [1, ['allow', 'open'], [true, false]]);
   const some = view({ ...base, permission: 'chosen-apps' });
   assert.deepEqual([some.ok, some.buttons[0].label], [true, 'Add apps…']);
   const all = view({ ...base, permission: 'granted' });
@@ -69,10 +69,10 @@ function rig(o = {}) {
 
 test('the bar\'s button: the window opens AND macOS\'s page opens beside it; the window floats', () => {
   const { s, c } = rig();
-  s.open(true);
+  s.open('page');
   assert.equal(c.pages, 1);
   assert.equal(c.windows[0].opts.alwaysOnTop, true);
-  s.open(true);
+  s.open('page');
   assert.equal(c.windows.length, 1, 'one window, shown again');
   assert.deepEqual([s.isWindow(c.windows[0]), s.isWindow({}), s.isWindow(null)], [true, false, false]);
   assert.equal(c.pages, 2);
@@ -82,20 +82,29 @@ test('the bar\'s button: the window opens AND macOS\'s page opens beside it; the
 test('the page is not opened when there is nothing to do there', () => {
   for (const o of [{ permission: 'granted' }, { permission: 'unavailable' }, { permission: 'error' }, { method: 'clipboard' }]) {
     const { s, c } = rig(o);
-    s.open(true);
+    s.open('page');
     assert.equal(c.pages, 0);
     c.close();
   }
 });
 
-test('before macOS 27.3 the app asks macOS too', () => {
-  const { s, c } = rig({ canPrompt: true });
-  s.open(true);
+test('before macOS 27.3 each button brings up one of macOS\'s screens, and none while dictating', () => {
+  const o = { canPrompt: true };
+  const { s, c } = rig(o);
+  s.open(false);
+  assert.deepEqual([c.asked, c.pages], [0, 0]);
+  c.say('paste-setup-button', 'allow');
+  assert.deepEqual([c.asked, c.pages], [1, 0], 'Allow pasting: the box');
+  c.say('paste-setup-button', 'open');
+  assert.deepEqual([c.asked, c.pages], [1, 1], 'Open System Settings: the page');
+  o.busy = true;
+  c.say('paste-setup-button', 'allow');
+  c.say('paste-setup-button', 'open');
   assert.deepEqual([c.asked, c.pages], [1, 1]);
   c.close();
 });
 
-test('a blocked paste opens the window with just one of macOS\'s two screens', () => {
+test('a blocked paste or the bar\'s button opens the window with just one of macOS\'s two screens', () => {
   for (const canPrompt of [true, false]) {
     const { s, c } = rig({ canPrompt });
     s.open('ask');

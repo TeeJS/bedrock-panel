@@ -15,8 +15,9 @@
 //   endpoints()   -> { sttHost, sttPort }
 //   capture       -> lucidDictation: startSession(cb) -> bool, stopSession() -> Promise, cancelSession()
 //   transform({ kind, mode, text }) -> Promise<string>      (the page's cleanup/rewrite AI call)
-//   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly }>  (reason: 'accessibility'|'not-listed'|'no-addon'|'check-failed'|'uinput'|'unavailable'|'error';
-//                    app: the app's name, for 'not-listed'; clipboardOnly: ok, but the user presses Cmd+V themselves)
+//   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly, quiet }>  (reason: 'accessibility'|'not-listed'|'no-addon'|'check-failed'|'uinput'|'unavailable'|'error';
+//                    app: the app's name, for 'not-listed'; clipboardOnly: ok, but the user presses Cmd+V themselves;
+//                    quiet: not ok, but the user was told so a moment ago)
 //   bar           -> { show(state), setState(state), setLevel(v), hide() }
 //   look()        -> { accent, dark }                         (theme for the outline)
 //   onMessageAction(id) -> optional: the button on a bar message was clicked (M.ACTIONS)
@@ -139,8 +140,9 @@ function createHandsfree(deps) {
     let pr;
     try { pr = await d.paste(out, () => g === gen); } catch (e) { pr = { ok: false, reason: 'error' }; log('hands-free: paste error: ' + e.message); }
     if (g !== gen) return;
-    log('hands-free: ' + (pr && pr.ok ? 'pasted ' : 'paste failed (' + (pr && pr.reason) + ') for ') + out.length + ' chars');
-    if (!pr || !pr.ok) {
+    const quiet = !!pr && !pr.ok && pr.quiet === true;   // not known to have worked; the user was told a moment ago
+    log('hands-free: ' + (pr && pr.ok ? 'pasted ' : quiet ? 'pressed the keys, but macOS may have blocked them (' + pr.reason + '), for ' : 'paste failed (' + (pr && pr.reason) + ') for ') + out.length + ' chars');
+    if (!pr || (!pr.ok && !quiet)) {
       const reason = pr && pr.reason;
       // The Mac's own answers carry a button that opens the pasting setup: nobody is sent to
       // look for a setting themselves (T.J. #1264).
@@ -150,7 +152,7 @@ function createHandsfree(deps) {
       if (reason === 'check-failed') return showThenClose(M.TEXT.pasteCheckFailed, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteFix);
       return showThenClose(reason === 'uinput' ? M.TEXT.pasteNoUinput : M.TEXT.pasteFailed, M.LIMITS.PASTE_FAIL_MS);
     }
-    if (aiError) return showThenClose(pr.clipboardOnly ? M.TEXT.aiFailedClipboard(aiError) : M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
+    if (aiError) return showThenClose(pr.clipboardOnly || quiet ? M.TEXT.aiFailedClipboard(aiError) : M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
     // Part of the dictation is missing: say so after pasting what got through (#20, as v0.3.0 does).
     if (sttFailed) return showThenClose(M.TEXT.sttStopped, M.LIMITS.STT_PARTIAL_MS);
     if (pr.clipboardOnly) return showThenClose(M.TEXT.clipboardReady, M.LIMITS.CLIPBOARD_MS, 'info');

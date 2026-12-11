@@ -86,10 +86,10 @@ test('chosen apps: a listed app pastes; another one is tried, named, and does no
 test('an app that is not listed is named at most once a minute, each app on its own; the key is pressed every time', async () => {
   const { m, c, st } = rig({ perm: 'chosen-apps' });
   const mail = '42\ncom.apple.mail\nMail', notes = '43\ncom.apple.Notes\nNotes';
-  const warned = { ok: false, reason: 'not-listed' }, quiet = { ok: true };
+  const warned = { ok: false, reason: 'not-listed' }, quiet = { ...warned, quiet: true };
   let keys = 0;
-  for (const [t, front, want] of [[0, mail, { ...warned, app: 'Mail' }], [1, mail, quiet], [1, notes, { ...warned, app: 'Notes' }],
-    [NOTICE_EVERY_MS - 1, mail, quiet], [NOTICE_EVERY_MS, mail, { ...warned, app: 'Mail' }], [NOTICE_EVERY_MS, notes, quiet], [NOTICE_EVERY_MS + 1, notes, { ...warned, app: 'Notes' }]]) {
+  for (const [t, front, want] of [[0, mail, { ...warned, app: 'Mail' }], [1, mail, { ...quiet, app: 'Mail' }], [1, notes, { ...warned, app: 'Notes' }],
+    [NOTICE_EVERY_MS - 1, mail, { ...quiet, app: 'Mail' }], [NOTICE_EVERY_MS, mail, { ...warned, app: 'Mail' }], [NOTICE_EVERY_MS, notes, { ...quiet, app: 'Notes' }], [NOTICE_EVERY_MS + 1, notes, { ...warned, app: 'Notes' }]]) {
     c.now = t; st.front = front;
     assert.deepEqual(await m.paste('x'), want, front + ' at ' + t);
     assert.equal(c.keys, ++keys);

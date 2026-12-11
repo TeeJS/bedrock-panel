@@ -118,8 +118,10 @@ test('before macOS 27.3, through main: macOS\'s box first, nothing again within 
     r.hf.toggle(); r.say('hi');
     await r.stop();
     assert.deepEqual([r.c.asked, r.c.pages, r.c.bar.message, r.open()], [asked, pages, LTM.TEXT.pasteNoAccessibility, 1]);
-    r.c.closeMessage();
+    if (t < 60000) r.c.closeMessage();
   }
+  r.hf.onBarAction({ type: 'message-action' });
+  assert.deepEqual([r.c.asked, r.c.pages], [1, 2], 'the bar\'s button: the page, not the box as well');
   r.close();
 });
 

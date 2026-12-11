@@ -285,6 +285,17 @@ test('clipboard only: the bar says the text is ready, with no button', async () 
   assert.strictEqual(p.last().message, M.TEXT.aiFailedClipboard('down'), 'nothing was pasted, so it must not say so');
 });
 
+test('a paste that may not have worked, said a moment ago: no second message, but never called a success', async () => {
+  const quiet = { ok: false, reason: 'not-listed', app: 'Mail', quiet: true };
+  const r = rig({ paste: quiet });
+  r.hf.toggle(); r.cb().onText('x'); r.hf.toggle(); await r.finishStop();
+  assert.strictEqual(r.hf.phase(), 'idle');
+  const p = rig({ mode: 'polished', paste: quiet });
+  p.hf.toggle(); p.cb().onText('x'); p.hf.toggle(); await p.finishStop();
+  p.aiQ[0].rej(new Error('down')); await p.tick(); await p.tick();
+  assert.strictEqual(p.last().message, M.TEXT.aiFailedClipboard('down'), 'not "pasted as is"');
+});
+
 test('a click with no button showing does nothing to a recording', () => {
   const r = rig();
   r.hf.toggle();

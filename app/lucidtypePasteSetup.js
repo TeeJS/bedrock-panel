@@ -58,15 +58,15 @@ function view({ method, permission, canPrompt, location, busy, saveFailed }) {
   }
   v.status = 'Not allowed yet. This updates on its own once you allow it.';
   if (canPrompt) {
-    v.steps = ['Click “Allow pasting”, then switch Bedrock Panel on in the page that opens.'];
-    v.buttons = [{ id: 'allow', label: 'Allow pasting', primary: true }];
+    v.steps = ['Click “Allow pasting” and follow the box macOS shows. No box? Click “Open System Settings” and switch Bedrock Panel on.'];
+    v.buttons = [{ id: 'allow', label: 'Allow pasting', primary: true }, { id: 'open', label: 'Open System Settings' }];
     return v;
   }
   v.steps = [
     'Click + below the list, then Bedrock Panel (under “Recently Requested”). Not there? Click “Choose App…” and pick Bedrock Panel in ' + location + '.',
     'Click “Choose Apps”. (Not “Override System Protections”: that is control of everything.)',
     'Add the apps you write in: TextEdit, Mail, Outlook, Teams, your browser…',
-    'Next to each app, change “Ask First” to “At Any Time”, then click Done.',
+    'Next to each app, change “Ask First” to “At Any Time”, then click Done. (With “Ask First”, macOS asks at every paste, and one “No” blocks that app.)',
   ];
   v.buttons = [{ id: 'open', label: 'Open System Settings', primary: true }];
   return v;
@@ -79,29 +79,26 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
   let win = null, timer = null, saveFailed = false;
   const state = () => Object.assign(view({ method: getMethod(), permission: macPaste.permission(), canPrompt: macPaste.canPrompt(), location: location(), busy: !!(busy && busy()), saveFailed }), { dark: !!(dark && dark()) });
   function push() { if (win && !win.isDestroyed()) { try { win.webContents.send('paste-setup-state', state()); } catch (e) {} } }
-  // macOS's page. Before 27.3 Apple's own permission box comes first; it also lists the app there.
-  function goToPage() {
-    if (macPaste.canPrompt()) macPaste.request();
-    say('pasting setup: opening the macOS page (' + macPaste.permission() + ')');
-    openPage();
-  }
+  // macOS's two screens, never both from one click: its own permission box (only before 27.3; it also
+  // lists the app on the page), and the page.
+  function askMacOS() { say('pasting setup: asking macOS (' + macPaste.permission() + ')'); macPaste.request(); }
+  function goToPage() { say('pasting setup: opening the macOS page (' + macPaste.permission() + ')'); openPage(); }
   function onMessage(channel, data) {
     if (channel === 'paste-setup-ready') return push();
     if (channel === 'paste-setup-method') { saveFailed = !setMethod(validMethod(data)); return push(); }
     if (channel === 'paste-setup-button') {
       if (busy && busy()) return push();   // another window in front now would catch the paste
-      return data === 'download' ? openDownload() : goToPage();   // the rest all lead to the one macOS page
+      return data === 'download' ? openDownload() : data === 'allow' ? askMacOS() : goToPage();
     }
     if (channel === 'paste-setup-close') { if (win && !win.isDestroyed()) win.close(); }
   }
-  // takeThere: also open macOS's page (true: the bar's button), or just one of its two screens (a blocked
-  // paste: 'ask' = the permission box, 'page' = the page). The window floats, so its steps stay readable
-  // beside System Settings.
+  // takeThere: also bring up one of macOS's screens, 'ask' (the box) or 'page'. The window floats, so its
+  // steps stay readable beside System Settings.
   function open(takeThere) {
     saveFailed = false;
     if (win && !win.isDestroyed()) { win.show(); push(); }
     else {
-      const width = 460, height = 620;
+      const width = 460, height = 640;
       const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
       win = new BrowserWindow({
         width, height, x: wa.x + wa.width - width - 24, y: wa.y + 24, title: 'Pasting',
@@ -118,9 +115,7 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
       timer = setInterval(push, POLL_MS);
     }
     if (takeThere && ['not-granted', 'chosen-apps'].includes(macPaste.permission()) && getMethod() !== CLIPBOARD_ONLY) {
-      if (takeThere === 'ask') { say('pasting setup: asking macOS (' + macPaste.permission() + ')'); macPaste.request(); }
-      else if (takeThere === 'page') { say('pasting setup: opening the macOS page (' + macPaste.permission() + ')'); openPage(); }
-      else goToPage();
+      if (takeThere === 'ask') askMacOS(); else goToPage();
     }
   }
   // Hands-free was just switched on: only speak up when something is actually missing.
