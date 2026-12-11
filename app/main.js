@@ -250,7 +250,7 @@ const MultiKnob = require('./multiKnob');                                       
 const http = require('http');
 const actionRunner = require('./actionRunner');
 const appIcon = require('./appIcon');
-const { createMediaKeys } = require('./mediaKeys');
+const { createMediaKeys, parseCombo } = require('./mediaKeys');
 const linuxPointer = require('./linuxPointer');
 const { createSecretStore } = require('./secretStore');
 const { OAuthHandler } = require('../src/auth/oauth-handler');
@@ -2342,8 +2342,9 @@ async function runStep(step) {
 // its keys by the add-on (macPaste.keyAccess), never prompting. A blocked action always says so on the
 // panel and returns { blocked: true }; Settings → Hardware → macOS permissions (whose buttons open macOS's
 // exact page) is opened for it at most once a minute. Nothing is ever retried or replayed.
-// Media/volume keys, meeting hotkeys and the knob's mouse still go through mediaKeys' own Accessibility
-// check: whether "chosen apps" restricts those is not established, so they are not changed here.
+// Macro key combos go through the add-on (macPaste.keyCombo) and macro text through the gated paste.
+// Media/volume/light keys (in a macro or not), meeting hotkeys and the knob's mouse still go through
+// robotjs and its own Accessibility check: how "chosen apps" treats those system events is not established.
 const MAC_KEY_NAV_EVERY_MS = 60000;
 let macKeyNavAt = -Infinity;
 function macKeyText(what, r) {
@@ -2352,6 +2353,7 @@ function macKeyText(what, r) {
     : r.reason === 'no-addon' ? 'part of this copy of Bedrock Panel is missing'
     : r.reason === 'check-failed' ? 'Bedrock Panel couldn\'t check what macOS allows'
     : r.reason === 'own-window' ? 'a Bedrock Panel window is in front'
+    : r.reason === 'unsupported' ? "that key isn't one Bedrock Panel can press on the Mac"
     : 'the keystroke failed';
   return 'Couldn\'t ' + what + ': ' + why + '.';
 }
@@ -2367,22 +2369,25 @@ function macKeyBlocked(what, r, inMacro) {
   return { ok: false, blocked: true, reason: r.reason, app: r.app };
 }
 let macroDepth = 0;   // >0 while runAction walks a macro's steps (only changes the notice's wording)
-async function macPasteTile(value) {
+// what: the notice's verb. A macro's text step comes here too: the exact text goes on the clipboard and
+// is pasted (gated), which keeps every character, emoji included, unlike typing it key by key.
+async function macPasteTile(value, what) {
   if (typeof value !== 'string' || value === '') return;
   setupMacPaste();
   const r = await macPaste.pasteTile(value);
-  return r.ok ? r : macKeyBlocked('paste', r, macroDepth > 0);
+  return r.ok ? r : macKeyBlocked(what || 'paste', r, macroDepth > 0);
 }
 async function macKeyStep(kind, value) {
   if (typeof value !== 'string' || value === '') return;
+  if (kind === 'text') return macPasteTile(value, 'type the text');
   setupMacPaste();
-  const what = kind === 'key' ? 'press ' + value : 'type the text';
+  const what = 'press ' + value;
+  // Media and keyboard-light keys are system events with no app in front to check: unchanged (robotjs).
+  if (require('./macPaste').isSystemKey(parseCombo(value).key)) return mediaKeys.tapCombo(value) ? { ok: true } : macKeyBlocked(what, { reason: 'error' }, macroDepth > 0);
   const g = macPaste.keyAccess();
   if (!g.ok) return macKeyBlocked(what, g, macroDepth > 0);
-  // Allowed by the add-on's check; the keys themselves still go through robotjs (its delivery to an app
-  // chosen under 27.3 is not established; see the handoff).
-  const sent = kind === 'key' ? mediaKeys.tapCombo(value) : mediaKeys.typeString(value);
-  return sent ? { ok: true } : macKeyBlocked(what, { reason: 'error' }, macroDepth > 0);
+  const r = macPaste.keyCombo(value);   // the add-on, like Cmd+V: private source, session tap
+  return r.ok ? r : macKeyBlocked(what, r, macroDepth > 0);
 }
 // Paste-text tile: write the configured text to the Windows clipboard, then synthesize Ctrl+V into the
 // active foreground window. Clipboard.writeText is built into Electron; the Ctrl+V keystroke uses the

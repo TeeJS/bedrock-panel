@@ -150,4 +150,4 @@ function createMediaKeys({ log = () => {}, ensureTrusted = null, isTrusted = nul
   };
 }
 
-module.exports = { createMediaKeys };
+module.exports = { createMediaKeys, parseCombo };

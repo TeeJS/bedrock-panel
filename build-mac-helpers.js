@@ -58,7 +58,7 @@ const TARGETS = [
 // loadable bundle (.node) rather than an executable. One clang call builds every architecture at once,
 // so they need no lipo step.
 const ADDONS = [
-  { name: 'keystrokes', frameworks: ['ApplicationServices'] },   // Cmd+V and its permission, per app on macOS 27.3+ (app/macPaste.js)
+  { name: 'keystrokes', frameworks: ['ApplicationServices', 'Carbon'] },   // Cmd+V, macro key combos and their permission, per app on macOS 27.3+ (app/macPaste.js); Carbon: kVK codes + keyboard layout
   { name: 'noactivate' },   // recording bar: a click on it must not bring the panel to the front (app/macNoActivate.js)
 ].map(t => Object.assign(t, { addon: true, src: path.join(SRC_DIR, t.name + '.m'), out: path.join(OUT_DIR, t.name + '.node') }));
 

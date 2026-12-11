@@ -22,6 +22,9 @@
  * hands-free choice), and FAIL CLOSED on an app the user didn't choose, so a macro can't half-run.
  */
 const path = require('path');
+const { parseCombo } = require('./mediaKeys');
+// robotjs's media and keyboard-light keys: system events, not keystrokes for the app in front.
+const isSystemKey = key => /^(audio_|lights_)/.test(String(key || ''));
 
 const ADDON = path.join(__dirname, 'native', 'mac', 'keystrokes.node').replace('app.asar', 'app.asar.unpacked');
 const SETTLE_MS = 30;          // clipboard write -> Cmd+V
@@ -50,10 +53,10 @@ function createMacPaste(options) {
     }
     return addon;
   }
-  function call(name, fallback, arg) {
+  function call(name, fallback, arg, args) {
     const n = native();
     if (!n) return fallback;
-    try { return arg === undefined ? n[name]() : n[name](arg); } catch (e) { log(name + ' failed: ' + (e && e.message)); return fallback; }
+    try { return args ? n[name](...args) : arg === undefined ? n[name]() : n[name](arg); } catch (e) { log(name + ' failed: ' + (e && e.message)); return fallback; }
   }
 
   const supported = () => !!native();
@@ -133,7 +136,18 @@ function createMacPaste(options) {
     return call('pasteCmdV', false) ? { ok: true } : { ok: false, reason: 'error' };
   }
 
-  return { supported, permission, canPrompt, canControl, request, frontmost, paste, keyAccess, pasteTile };
+  // A macro's key combo ("command+shift+s"), parsed with the same aliases as every platform (mediaKeys'
+  // parseCombo) and posted by the add-on like Cmd+V. Call keyAccess() first. Media/light keys are not
+  // handled here (system events; they stay in robotjs). Anything the add-on doesn't know sends nothing.
+  function keyCombo(combo) {
+    const { mods, key } = parseCombo(combo);
+    if (!key) return { ok: false, reason: 'unsupported' };
+    if (!supported()) return { ok: false, reason: 'no-addon' };
+    const r = call('keyCombo', 'failed', undefined, [key, mods.join(',')]);
+    return r === 'ok' ? { ok: true } : { ok: false, reason: r === 'unknown-key' || r === 'unknown-modifier' ? 'unsupported' : 'error' };
+  }
+
+  return { supported, permission, canPrompt, canControl, request, frontmost, paste, keyAccess, pasteTile, keyCombo };
 }
 
-module.exports = { createMacPaste, ADDON, NOTICE_EVERY_MS };
+module.exports = { createMacPaste, ADDON, NOTICE_EVERY_MS, isSystemKey };

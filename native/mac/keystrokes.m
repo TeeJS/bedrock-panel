@@ -15,9 +15,16 @@
 //     frontmost()         -> 'pid\nbundle id\nname' of the app in front ('0\n\n' when unknown)
 //     request()           -> undefined   macOS's own permission box (before 27.3)
 //     pasteCmdV()         -> bool    presses Cmd+V in the app in front
+//     keyCombo(key, mods) -> 'ok' | 'unknown-key' | 'unknown-modifier' | 'failed'
+//                         a macro's key combo, posted exactly like pasteCmdV (private source, session
+//                         tap, the modifiers as flags on BOTH events). key: one character (mapped through
+//                         the current keyboard layout, as robotjs does) or one of robotjs's macOS key names;
+//                         mods: comma-separated control,shift,alt,command. Anything unknown is refused
+//                         BEFORE an event is created.
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>   // kVK_* key codes and the keyboard layout (TIS / UCKeyTranslate)
 
 typedef struct napi_env__ *napi_env;
 typedef struct napi_value__ *napi_value;
@@ -110,11 +117,96 @@ static napi_value PasteCmdV(napi_env env, napi_callback_info info) {
   return boolean(env, ok);
 }
 
+// robotjs's macOS key names (its key_names table and keycode.h), minus the ones it maps to no key on the
+// Mac (f21–f24, insert, printscreen, menu, numpad_lock) and the media/light keys, which are system events
+// that stay in robotjs. Same names, same kVK codes, so an existing macro means the same thing.
+static const struct { const char *name; CGKeyCode code; } NAMED[] = {
+  { "backspace", kVK_Delete }, { "delete", kVK_ForwardDelete }, { "enter", kVK_Return }, { "tab", kVK_Tab },
+  { "escape", kVK_Escape }, { "up", kVK_UpArrow }, { "down", kVK_DownArrow }, { "right", kVK_RightArrow },
+  { "left", kVK_LeftArrow }, { "home", kVK_Home }, { "end", kVK_End }, { "pageup", kVK_PageUp },
+  { "pagedown", kVK_PageDown }, { "space", kVK_Space }, { "capslock", kVK_CapsLock },
+  { "f1", kVK_F1 }, { "f2", kVK_F2 }, { "f3", kVK_F3 }, { "f4", kVK_F4 }, { "f5", kVK_F5 }, { "f6", kVK_F6 },
+  { "f7", kVK_F7 }, { "f8", kVK_F8 }, { "f9", kVK_F9 }, { "f10", kVK_F10 }, { "f11", kVK_F11 }, { "f12", kVK_F12 },
+  { "f13", kVK_F13 }, { "f14", kVK_F14 }, { "f15", kVK_F15 }, { "f16", kVK_F16 }, { "f17", kVK_F17 },
+  { "f18", kVK_F18 }, { "f19", kVK_F19 }, { "f20", kVK_F20 },
+  { "command", kVK_Command }, { "alt", kVK_Option }, { "right_alt", kVK_Option }, { "control", kVK_Control },
+  { "left_control", kVK_Control }, { "right_control", kVK_RightControl }, { "shift", kVK_Shift },
+  { "right_shift", kVK_RightShift },
+  { "numpad_0", kVK_ANSI_Keypad0 }, { "numpad_1", kVK_ANSI_Keypad1 }, { "numpad_2", kVK_ANSI_Keypad2 },
+  { "numpad_3", kVK_ANSI_Keypad3 }, { "numpad_4", kVK_ANSI_Keypad4 }, { "numpad_5", kVK_ANSI_Keypad5 },
+  { "numpad_6", kVK_ANSI_Keypad6 }, { "numpad_7", kVK_ANSI_Keypad7 }, { "numpad_8", kVK_ANSI_Keypad8 },
+  { "numpad_9", kVK_ANSI_Keypad9 }, { "numpad_+", kVK_ANSI_KeypadPlus }, { "numpad_-", kVK_ANSI_KeypadMinus },
+  { "numpad_*", kVK_ANSI_KeypadMultiply }, { "numpad_/", kVK_ANSI_KeypadDivide }, { "numpad_.", kVK_ANSI_KeypadDecimal },
+};
+
+// One character -> the key that types it unshifted on the CURRENT layout, looked up the way robotjs
+// does (keycodes 0–127 through UCKeyTranslate on the current ASCII-capable layout), but fresh each time
+// rather than cached forever, so a layout switch is followed. -1 when no key types it.
+static int keyForChar(UniChar want) {
+  TISInputSourceRef kb = TISCopyCurrentASCIICapableKeyboardInputSource();
+  if (!kb) return -1;
+  CFDataRef data = (CFDataRef)TISGetInputSourceProperty(kb, kTISPropertyUnicodeKeyLayoutData);
+  int found = -1;
+  if (data) {
+    const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(data);
+    for (UInt16 code = 0; code < 128 && found < 0; code++) {
+      UInt32 dead = 0; UniChar chars[4]; UniCharCount len = 0;
+      if (UCKeyTranslate(layout, code, kUCKeyActionDisplay, 0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysBit,
+                         &dead, 4, &len, chars) == noErr && len == 1 && chars[0] == want) found = code;
+    }
+  }
+  CFRelease(kb);
+  return found;
+}
+
+static int keyFor(const char *name) {
+  NSString *s = [NSString stringWithUTF8String:name];
+  if (s.length == 1) return keyForChar([s characterAtIndex:0]);
+  for (size_t i = 0; i < sizeof NAMED / sizeof NAMED[0]; i++) if (strcmp(name, NAMED[i].name) == 0) return NAMED[i].code;
+  return -1;
+}
+
+static napi_value KeyCombo(napi_env env, napi_callback_info info) {
+  size_t argc = 2, len = 0;
+  napi_value argv[2] = { NULL, NULL };
+  char key[64], mods[128];
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != 0 || argc < 2) return str(env, @"unknown-key");
+  if (napi_get_value_string_utf8(env, argv[0], key, sizeof key, &len) != 0 || len == 0) return str(env, @"unknown-key");
+  if (napi_get_value_string_utf8(env, argv[1], mods, sizeof mods, &len) != 0) return str(env, @"unknown-modifier");
+  // Everything is resolved before any event exists: an unknown part sends nothing.
+  CGEventFlags flags = 0;
+  for (NSString *m in [[NSString stringWithUTF8String:mods] componentsSeparatedByString:@","]) {
+    if (m.length == 0) continue;
+    if ([m isEqualToString:@"command"]) flags |= kCGEventFlagMaskCommand;
+    else if ([m isEqualToString:@"control"]) flags |= kCGEventFlagMaskControl;
+    else if ([m isEqualToString:@"alt"]) flags |= kCGEventFlagMaskAlternate;
+    else if ([m isEqualToString:@"shift"]) flags |= kCGEventFlagMaskShift;
+    else return str(env, @"unknown-modifier");
+  }
+  int code = keyFor(key);
+  if (code < 0) return str(env, @"unknown-key");
+  CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStatePrivate);
+  CGEventRef down = CGEventCreateKeyboardEvent(src, (CGKeyCode)code, true);
+  CGEventRef up = CGEventCreateKeyboardEvent(src, (CGKeyCode)code, false);
+  BOOL ok = down && up;
+  if (ok) {
+    CGEventSetFlags(down, flags);   // set on both, so held keys are never mixed in and nothing stays "down"
+    CGEventSetFlags(up, flags);
+    CGEventPost(kCGSessionEventTap, down);
+    CGEventPost(kCGSessionEventTap, up);
+  }
+  if (down) CFRelease(down);
+  if (up) CFRelease(up);
+  if (src) CFRelease(src);
+  return str(env, ok ? @"ok" : @"failed");
+}
+
 __attribute__((visibility("default")))
 napi_value napi_register_module_v1(napi_env env, napi_value exports) {
   struct { const char *name; napi_callback fn; } fns[] = {
     { "permission", Permission }, { "canPrompt", CanPrompt }, { "canControl", CanControl },
     { "frontmost", Frontmost }, { "request", Request }, { "pasteCmdV", PasteCmdV },
+    { "keyCombo", KeyCombo },
   };
   for (size_t i = 0; i < sizeof fns / sizeof fns[0]; i++) {
     napi_value fn = NULL;
