@@ -1,3 +1,14 @@
+// Holds an "open Settings on tab X" request until the editor has finished starting up, then applies
+// it; later requests apply at once. Only the latest early request is kept. (Tested in
+// test/settingsTabQueue.test.js, which loads this function from this file.)
+function makeSettingsTabQueue(go) {
+  let isReady = false, pending = '';
+  return {
+    request(tab) { if (!tab) return; if (isReady) go(tab); else pending = tab; },
+    ready() { isReady = true; if (pending) { const t = pending; pending = ''; go(t); } },
+  };
+}
+
   const configApi = window.bedrockConfig;
   const IS_MAC = /^Mac/.test(navigator.platform || '');   // editor-only platform switch (no IPC): hides Windows-only controls on macOS
   const IS_LINUX = /Linux/.test(navigator.platform || '') && !IS_MAC;   // same idea for Linux; the two were one "not Windows" branch before
@@ -7315,6 +7326,17 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
     });
   })();
 
+  // A message elsewhere (e.g. "No speech server is set up yet.") can open the editor on one Settings
+  // tab. Main sends that at did-finish-load, before the async start-up below has the config, so the
+  // listener is registered now and a request that arrives early waits until the editor is ready.
+  const settingsNav = makeSettingsTabQueue(async tab => {
+    settingsTab = tab;
+    if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
+    render();
+    const sc = document.querySelector('.col.editor'); if (sc) sc.scrollTop = 0;
+  });
+  if (configApi.onOpenSettingsTab) configApi.onOpenSettingsTab(settingsNav.request);
+
   (async () => {
     config = await configApi.getConfig(); if (!config.grids) config.grids = [];
     if (!Array.isArray(config.groups)) config.groups = [];
@@ -7337,18 +7359,11 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
     try { appDefs = await configApi.getApps(); } catch (e) {}
     try { haCacheLocal = await configApi.getHaCache(); } catch (e) {}   // for iconHtml's HA icon resolution
     render(); setState('All changes saved', 'saved');
+    settingsNav.ready();   // now an early "open Settings on tab X" request can be applied
 
     // Pages can arrive while the editor is open — an accepted AI panel is added by the main process,
     // not by this window. Re-read so it shows up (and so this window's next Save doesn't write a
     // stale copy back over it). With unsaved edits we must not clobber them, so say so instead.
-    if (configApi.onOpenSettingsTab) {
-      configApi.onOpenSettingsTab(async tab => {
-        settingsTab = tab;
-        if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
-        render();
-        const sc = document.querySelector('.col.editor'); if (sc) sc.scrollTop = 0;
-      });
-    }
     if (configApi.onConfigChangedExternally) {
       let extReloadTimer = null;
       const applyExternalReload = async () => {
