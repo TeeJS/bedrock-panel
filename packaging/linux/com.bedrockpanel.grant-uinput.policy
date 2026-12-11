@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Bedrock Panel</vendor>
+  <vendor_url>https://github.com/TeeJS/bedrock-panel</vendor_url>
+  <action id="com.bedrockpanel.grant-uinput">
+    <description>Allow Bedrock Panel to type and paste for you</description>
+    <message>Authentication is required to let Bedrock Panel type and paste for you</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bedrock-panel/grant-uinput</annotate>
+  </action>
+</policyconfig>

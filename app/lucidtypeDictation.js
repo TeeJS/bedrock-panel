@@ -35,15 +35,21 @@ function createLucidDictation(deps) {
   let review = { active: false, kind: '', original: '', proposed: '', status: '', error: '', mode: '' };   // status: working|ready|error
   // Why dictation isn't producing text. kind says what clears it: 'hearing' clears when a clip
   // arrives, 'stt' on the next successful transcript, the rest on the next start.
-  let notice = { text: '', level: '', kind: '' };   // level: 'error' | 'warn'
+  let notice = { text: '', level: '', kind: '', action: '' };   // level: 'error' | 'warn'; action: a Settings tab the panel offers to open
   let micNotice = null;   // this session's mic warning, shown again once a passing notice clears
   let startMsg = null, ackTimer = null, retried = false;   // start-confirmation watchdog
+  // Hands-free session (lucidtypeHandsfree.js): the same capture window, but its text goes to the
+  // session's callbacks IN ORDER and never touches the page's transcript. Only one of page dictation
+  // and a session runs at a time.
+  let session = null;   // { cb, chain, token, sttDead, cancelled, ackResolve }
+  let sessionSeq = 0;
+  function capturing() { return dictating || !!session; }
 
-  function state() { return { dictating, transcript, seq, pending, review: Object.assign({}, review), notice: notice.text, noticeLevel: notice.level }; }
+  function state() { return { dictating, transcript, seq, pending, review: Object.assign({}, review), notice: notice.text, noticeLevel: notice.level, noticeAction: notice.action || '' }; }
   function notify() { try { if (d.onState) d.onState(state()); } catch (e) {} }
   function bump() { seq = (seq + 1) % 2147483647; notify(); }
-  function setNotice(kind, level, text) {
-    notice = { text, level, kind };
+  function setNotice(kind, level, text, action) {
+    notice = { text, level, kind, action: action || '' };
     if (kind === 'mic') micNotice = notice;
     bump();
   }
@@ -72,7 +78,7 @@ function createLucidDictation(deps) {
         log('capture window crashed (' + ((details && details.reason) || 'unknown') + ') — rebuilding it');
         if (win !== w) return;
         discardWindow();
-        if (dictating && startMsg) { sendCmd(startMsg); armWatchdog(); }
+        if (capturing() && startMsg) { sendCmd(startMsg); armWatchdog(); }
       });
       wc.on('did-fail-load', (_e, code, desc, _url, isMainFrame) => {
         if (isMainFrame === false || win !== w) return;
@@ -100,7 +106,7 @@ function createLucidDictation(deps) {
     clearTimeout(ackTimer);
     ackTimer = setTimeout(() => {
       ackTimer = null;
-      if (!dictating || !startMsg) return;
+      if (!capturing() || !startMsg) return;
       if (!retried) {
         retried = true;
         log('capture window did not confirm the start within ' + ACK_TIMEOUT_MS + ' ms — rebuilding it and retrying');
@@ -110,8 +116,10 @@ function createLucidDictation(deps) {
         return;
       }
       log('capture window still not responding after a rebuild — giving up');
-      dictating = false; startMsg = null;
+      startMsg = null;
       discardWindow();   // a renderer that was only slow must not keep the mic open; next start builds fresh
+      if (session) { sessionCb('onCaptureError', 'The microphone capture isn\'t responding. Restart Bedrock Panel.'); return; }
+      dictating = false;
       setNotice('capture', 'error', 'The microphone capture isn\'t responding. Restart Bedrock Panel; if it keeps happening, send main.log.');
     }, ACK_TIMEOUT_MS);
   }
@@ -119,7 +127,13 @@ function createLucidDictation(deps) {
   // Capture-health report from the hidden window (lucidtype-dictate.js). Stale reports (after a stop)
   // are dropped.
   function onCaptureStatus(st) {
-    if (!st || typeof st !== 'object' || !dictating) return;
+    if (!st || typeof st !== 'object') return;
+    if (st.type === 'stopped') {   // a session's stop was handed over, flushed clip included
+      if (session && session.token === st.token && session.ackResolve) session.ackResolve();
+      return;
+    }
+    if (session) { sessionCaptureStatus(st); return; }
+    if (!dictating) return;
     const mic = String(st.mic || '') || 'the system default microphone';
     if (st.type === 'started') {
       clearTimeout(ackTimer); ackTimer = null; retried = false;
@@ -148,13 +162,14 @@ function createLucidDictation(deps) {
 
   // Called by main when the hidden window streams one utterance (a Node Buffer of Int16 PCM).
   async function onUtterance(pcmBuf) {
+    if (session && pcmBuf && pcmBuf.length) { sessionUtterance(pcmBuf); return; }
     if (!dictating || !pcmBuf || !pcmBuf.length) return;
     clearNotice('hearing');
     const ms = Math.round(pcmBuf.length / 32);   // 16 kHz x 2 bytes = 32 bytes per ms
     const ep = d.resolveEndpoints ? d.resolveEndpoints() : {};
     if (!ep.sttHost || !ep.sttPort) {
       log('utterance dropped: no STT endpoint configured');
-      setNotice('stt', 'error', 'No speech server is set. Add one in Settings → TTS/STT.');
+      setNotice('stt', 'error', 'No speech server is set up yet.', 'ttsstt');
       return;
     }
     pending += 1;
@@ -173,6 +188,7 @@ function createLucidDictation(deps) {
 
   function start(modeOverride) {
     if (dictating) return { ok: true, dictating: true };
+    if (session) return { ok: false, error: 'a hands-free recording is running' };
     const s = d.resolveSettings ? d.resolveSettings() : {};
     const mode = modeOverride || s.startMode;            // buttons pass 'clear'/'append' explicitly; the hotkey uses the setting
     if (mode !== 'append') transcript = '';              // 'clear' (default): fresh box; 'append': keep + add to existing text
@@ -257,7 +273,92 @@ function createLucidDictation(deps) {
     return { ok: true };
   }
 
-  return { ensureWindow, ownsSender, onUtterance, onCaptureStatus, start, stop, toggle, state, setTranscript, currentText, isDictating: () => dictating,
+  // ---- Hands-free session ----
+  function sessionCb(name, arg) {
+    const sess = session;
+    if (!sess || sess.cancelled || !sess.cb[name]) return;
+    try { sess.cb[name](arg); } catch (e) { log('session ' + name + ' error: ' + e.message); }
+  }
+  function sessionCaptureStatus(st) {
+    const mic = String(st.mic || '') || 'the system default microphone';
+    if (st.type === 'started') {
+      clearTimeout(ackTimer); ackTimer = null; retried = false;
+      const wanted = String(st.wanted || '');
+      log('hands-free: capturing from "' + mic + '"' + (wanted && !st.matched ? ' (saved mic "' + wanted + '" not found)' : ''));
+      if (st.context && st.context !== 'running') sessionCb('onCaptureError', 'Audio from ' + mic + ' is ' + st.context + ', so nothing can be heard.');
+      else if (wanted && !st.matched) sessionCb('onNotice', 'Couldn\'t find "' + wanted + '"; listening on ' + mic + '.');
+    } else if (st.type === 'error') {
+      clearTimeout(ackTimer); ackTimer = null;
+      log('hands-free: microphone failed to open: ' + String(st.message || ''));
+      sessionCb('onCaptureError', 'The microphone failed to open: ' + String(st.message || 'unknown error'));
+    } else if (st.type === 'no-audio') {
+      sessionCb('onNotice', 'No audio is arriving from ' + mic + '.');
+    } else if (st.type === 'silent') {
+      sessionCb('onNotice', 'Nothing heard from ' + mic + ' yet. Check it\'s the right mic and not muted.');
+    }
+  }
+  // Clips are transcribed ONE AT A TIME, in the order they were spoken (a chained promise), so the
+  // text pastes in order. After the speech server fails once, the rest isn't sent (#20).
+  function sessionUtterance(pcmBuf) {
+    const sess = session;
+    const ep = d.resolveEndpoints ? d.resolveEndpoints() : {};
+    if (!ep.sttHost || !ep.sttPort) { log('hands-free: clip dropped, no STT endpoint'); return; }
+    sess.chain = sess.chain.then(async () => {
+      if (sess.cancelled || sess.sttDead) return;
+      const ms = Math.round(pcmBuf.length / 32);
+      try {
+        const text = await d.transcribe({ host: ep.sttHost, port: ep.sttPort, audio: pcmBuf });
+        log('hands-free: clip ' + ms + ' ms -> ' + (text ? text.length + ' chars' : 'no words'));
+        if (text && !sess.cancelled && sess.cb.onText) sess.cb.onText(text);
+      } catch (e) {
+        sess.sttDead = true;
+        log('hands-free: transcribe error: ' + e.message);
+        if (!sess.cancelled && sess.cb.onSttError) sess.cb.onSttError(e.message);
+      }
+    });
+  }
+  function onLevel(v) { if (session && session.cb.onLevel) { try { session.cb.onLevel(Number(v) || 0); } catch (e) {} } }
+  // cb: { onText(text), onLevel(0..1), onSttError(msg), onCaptureError(text), onNotice(text) }
+  function startSession(cb) {
+    if (dictating || session) return false;
+    const s = d.resolveSettings ? d.resolveSettings() : {};
+    session = { cb: cb || {}, chain: Promise.resolve(), token: 'hf' + (++sessionSeq), sttDead: false, cancelled: false, ackResolve: null };
+    retried = false;
+    startMsg = { type: 'start', micDevice: s.micDevice || '', silenceMs: s.silenceMs || 400, beep: !!s.notifyBeep, levels: true };
+    sendCmd(startMsg);
+    armWatchdog();
+    log('hands-free: session start');
+    return true;
+  }
+  // Stop and wait until every clip is transcribed: the capture window acknowledges the stop after
+  // shipping the words still being spoken, then the chain drains. A window that never answers is
+  // given 3 s, so a stuck renderer can't hold the paste forever.
+  function stopSession() {
+    const sess = session;
+    if (!sess) return Promise.resolve();
+    startMsg = null;
+    clearTimeout(ackTimer); ackTimer = null;
+    const s = d.resolveSettings ? d.resolveSettings() : {};
+    const acked = new Promise(res => { sess.ackResolve = res; setTimeout(res, 3000); });
+    sendCmd({ type: 'stop', beep: !!s.notifyBeep, flush: true, ack: sess.token });
+    log('hands-free: session stop');
+    return acked.then(() => sess.chain).then(() => { if (session === sess) session = null; });
+  }
+  // X: stop at once and drop everything, including transcriptions still running.
+  function cancelSession() {
+    const sess = session;
+    if (!sess) return;
+    sess.cancelled = true;
+    session = null;
+    startMsg = null;
+    clearTimeout(ackTimer); ackTimer = null;
+    sendCmd({ type: 'stop', beep: false });
+    log('hands-free: session cancelled');
+  }
+
+  return { startSession, stopSession, cancelSession, onLevel, hasSession: () => !!session,
+    canStartSession: () => !dictating && !session,   // the hands-free controller asks before opening the bar
+    ensureWindow, ownsSender, onUtterance, onCaptureStatus, start, stop, toggle, state, setTranscript, currentText, isDictating: () => dictating,
     runCleanup, runRewrite, refineReview, applyReview, cancelReview };
 }
 

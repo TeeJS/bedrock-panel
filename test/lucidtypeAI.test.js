@@ -56,3 +56,32 @@ test('empty text is rejected before any backend call', async () => {
   await assert.rejects(ai.transform('s', '   ', { useEndpoint: true, endpoint: 'https://e', model: 'm' }), /nothing to transform/);
   assert.equal(captured.length, 0);
 });
+
+// Claude CLI: the instructions go in --system-prompt and ONLY the user's text goes on stdin. A combined
+// blob made Claude answer with a preamble ("Grammar-corrected text: ...") that got pasted.
+test('Claude backend sends the prompt as --system-prompt and only the text on stdin', async () => {
+  const { EventEmitter } = require('node:events');
+  const calls = [];
+  const fakeSpawn = (cmd, args, opts) => {
+    const p = new EventEmitter();
+    p.stdout = new EventEmitter(); p.stderr = new EventEmitter();
+    let input = '';
+    p.stdin = { write: s => { input += s; }, end: () => {
+      calls.push({ cmd, args, opts, input });
+      setImmediate(() => { p.stdout.emit('data', '  Clean text.  '); p.emit('close', 0); });
+    } };
+    p.kill = () => {};
+    return p;
+  };
+  const ai = createLucidAI({ spawn: fakeSpawn, findClaudeExe: () => 'C:\bin\claude.exe', getClaudeEnv: () => ({ X: '1' }) });
+  const out = await ai.transform('Fix grammar.', 'teh text', { backend: 'claude' });
+  assert.equal(out, 'Clean text.');
+  assert.equal(calls.length, 1);
+  const c = calls[0];
+  assert.equal(c.cmd, 'C:\bin\claude.exe');
+  assert.deepEqual(c.args, ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', 'Fix grammar.']);
+  assert.equal(c.input, 'teh text');             // the user's text never goes on the command line
+  assert.ok(!c.args.some(a => a.includes('teh text')));
+  assert.equal(c.opts.shell, false);
+  assert.deepEqual(c.opts.env, { X: '1' });
+});

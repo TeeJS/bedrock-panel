@@ -7,12 +7,16 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   getConfig() { return ipcRenderer.invoke('getConfig'); },
   getStarterPages() { return ipcRenderer.invoke('getStarterPages'); },   // the bundled starter tile pages for this platform
   getLinuxDeviceAccess() { return ipcRenderer.invoke('getLinuxDeviceAccess'); },   // Linux: where the udev rule lives on THIS install, and whether it is already active
+  fixLinuxTyping() { return ipcRenderer.invoke('linuxTyping:fix'); },          // Linux: the authenticated typing-access fix (polkit password dialog)
+  recheckLinuxTyping() { return ipcRenderer.invoke('linuxTyping:recheck'); },  // Linux: try the virtual keyboard again, no privileges
   getSystemVolume() { return ipcRenderer.invoke('getSystemVolume'); },   // master output level 0-100 (or null) for the mic/speaker test warning
   getMacSpeechStatus() { return ipcRenderer.invoke('getMacSpeechStatus'); },
   previewMacVoice(name) { return ipcRenderer.invoke('previewMacVoice', name); },   // macOS: speak a sample with a system voice
   rescanMacVoices() { return ipcRenderer.invoke('rescanMacVoices'); },
   // Linux built-in speech engine: what is installed, downloading a voice, and progress while it runs
   getLinuxSpeechStatus() { return ipcRenderer.invoke('getLinuxSpeechStatus'); },
+  retryLinuxSpeech() { return ipcRenderer.invoke('retryLinuxSpeech'); },          // Linux: explicit restart after a failure
+  onLinuxSpeechStatus(cb) { ipcRenderer.on('linuxSpeechStatus', (_e, s) => cb(s)); },   // Linux: the helper's status changes, as they happen
   installLinuxSpeechVoice(id) { return ipcRenderer.invoke('installLinuxSpeechVoice', id); },
   cancelLinuxSpeechInstall() { return ipcRenderer.invoke('cancelLinuxSpeechInstall'); },
   removeLinuxSpeechVoice(id) { return ipcRenderer.invoke('removeLinuxSpeechVoice', id); },
@@ -35,12 +39,17 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   // Windows portable build: where the launcher unpacks the app (main: portableExtract.js)
   describePortableExtractDir(value) { return ipcRenderer.invoke('portableExtract:describe', value); },
   getApps() { return ipcRenderer.invoke('getApps'); },
+  getLucidModes() { return ipcRenderer.invoke('getLucidModes'); },   // hands-free dictation labels (lucidtypeModes.js)
+  getLucidPaste() { return ipcRenderer.invoke('getLucidPaste'); },   // Mac: hands-free paste method + permission
+  openLucidPasteSetup() { return ipcRenderer.invoke('openLucidPasteSetup'); },
   getMacPermissions() { return ipcRenderer.invoke('getMacPermissions'); },
   requestMacPermission(kind) { return ipcRenderer.invoke('requestMacPermission', kind); },
   openMacPrivacyPane(kind) { return ipcRenderer.invoke('openMacPrivacyPane', kind); },
   saveConfig(config) { return ipcRenderer.invoke('saveConfigFromEditor', config); },
   // Fired when something outside the editor changed config (an accepted AI panel, a counter tile).
   onConfigChangedExternally(cb) { ipcRenderer.on('configChangedExternally', () => cb()); },
+  // Fired when a message elsewhere asks to open one Settings tab (main allowlists the id).
+  onOpenSettingsTab(cb) { ipcRenderer.on('openSettingsTab', (_e, tab) => cb(String(tab || ''))); },
   listOAuthProviders() { return ipcRenderer.invoke('listOAuthProviders'); },
   connectOAuthProvider(provider, scopes) { return ipcRenderer.invoke('connectOAuthProvider', provider, scopes); },
   disconnectOAuthProvider(provider) { return ipcRenderer.invoke('disconnectOAuthProvider', provider); },

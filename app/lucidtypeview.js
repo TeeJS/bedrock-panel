@@ -184,6 +184,10 @@ function applyState(st) {
   if (statusEl.textContent !== notice) statusEl.textContent = notice;
   statusEl.classList.toggle('error', !!notice && st.noticeLevel === 'error');
   statusEl.classList.toggle('warn', !!notice && st.noticeLevel !== 'error');
+  // A notice that names a setting carries a button that opens it (never 'go to Settings → …').
+  var act = notice && NOTICE_ACTIONS[st.noticeAction] ? st.noticeAction : '', ab = $('btnNoticeAction');
+  ab.classList.toggle('hidden', !act);
+  if (act) { ab.textContent = NOTICE_ACTIONS[act]; ab.setAttribute('data-target', act); }
 
   curMic = st.mic || '';   // this page's own pick ('' = inherit); remembered for the settings picker
   globalMic = st.micDef || '';   // app-wide default label, so the picker's top entry shows what it points at
@@ -197,6 +201,12 @@ function applyState(st) {
   // (no "Listening…"/"Thinking…" header text — the DICTATING indicator + review overlay convey state)
 }
 
+// Labels for the Settings tabs a notice can open (main.js allowlists the same ids).
+var NOTICE_ACTIONS = { ttsstt: 'Open TTS/STT settings' };
+$('btnNoticeAction').addEventListener('click', function () {
+  var t = this.getAttribute('data-target');
+  if (t) get('/lucidtype-open-setting/' + encodeURIComponent(t));
+});
 function pollState() { return get('/lucidtype-state').then(applyState); }
 
 pollState();   // immediate load

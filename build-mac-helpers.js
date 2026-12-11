@@ -1,7 +1,8 @@
 'use strict';
 /*
- * build-mac-helpers.js — compile the bundled macOS helpers (native/mac/*.swift) into
- * app/native/mac/ with the Swift compiler from the Xcode Command Line Tools. [build tooling, MIT]
+ * build-mac-helpers.js — compile the bundled macOS helpers (native/mac/*.swift) and in-process
+ * addons (native/mac/*.m) into app/native/mac/ with the Swift and clang compilers from the Xcode
+ * Command Line Tools. [build tooling, MIT]
  *
  * The macOS counterpart of build-smtc.js: dev/build machine only, idempotent (a helper is rebuilt
  * when its source, the shared native/mac/lib sources, or this script are newer), non-fatal (no
@@ -52,6 +53,15 @@ const TARGETS = [
   { name: 'app-icon' },   // Finder icon of an app as PNG (app.getFileIcon 'large' crashes on macOS 26+, issue #67)
 ].map(t => Object.assign(t, { src: path.join(SRC_DIR, t.name + '.swift'), out: path.join(OUT_DIR, t.name) }));
 
+// In-process Node-API addons, written in Objective-C and compiled with clang. Unlike the helpers above
+// they run inside the app itself (a separate process can't reach our own windows), so each is a
+// loadable bundle (.node) rather than an executable. One clang call builds every architecture at once,
+// so they need no lipo step.
+const ADDONS = [
+  { name: 'keystrokes', frameworks: ['ApplicationServices', 'Carbon'] },   // Cmd+V, macro key combos and their permission, per app on macOS 27.3+ (app/macPaste.js); Carbon: kVK codes + keyboard layout
+  { name: 'noactivate' },   // recording bar: a click on it must not bring the panel to the front (app/macNoActivate.js)
+].map(t => Object.assign(t, { addon: true, src: path.join(SRC_DIR, t.name + '.m'), out: path.join(OUT_DIR, t.name + '.node') }));
+
 const dist = process.argv.includes('--dist') || process.env.BEDROCK_MAC_ARCH === 'universal';
 const hostArch = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
 const arches = dist ? ['arm64', 'x86_64'] : [hostArch];
@@ -60,17 +70,33 @@ let libs = [];
 try { libs = fs.readdirSync(LIB_DIR).filter(f => f.endsWith('.swift')).map(f => path.join(LIB_DIR, f)); } catch (e) {}
 
 function mtime(p) { try { return fs.statSync(p).mtimeMs; } catch (e) { return 0; } }
-const newestInput = t => Math.max(mtime(t.src), mtime(__filename), ...libs.map(mtime), t.plist ? mtime(path.join(SRC_DIR, t.plist)) : 0);
-const stale = TARGETS.filter(t => fs.existsSync(t.src) && !(fs.existsSync(t.out) && mtime(t.out) >= newestInput(t)));
+// The shared Swift lib sources feed only the Swift helpers, not the addons.
+const newestInput = t => Math.max(mtime(t.src), mtime(__filename), ...(t.addon ? [] : libs.map(mtime)), t.plist ? mtime(path.join(SRC_DIR, t.plist)) : 0);
+const stale = TARGETS.concat(ADDONS).filter(t => fs.existsSync(t.src) && !(fs.existsSync(t.out) && mtime(t.out) >= newestInput(t)));
 if (!stale.length) { log('up to date'); process.exit(0); }
 
 // Run the tools through xcrun so the Command Line Tools' SDK is found (a bare swiftc has no SDKROOT
 // and fails with 'unable to load standard library').
 const XCRUN = '/usr/bin/xcrun';
 try { execFileSync(XCRUN, ['-f', 'swiftc'], { stdio: 'ignore' }); } catch (e) { skip('swiftc not found — install the Xcode Command Line Tools (xcode-select --install)'); }
+if (stale.some(t => t.addon)) {
+  try { execFileSync(XCRUN, ['-f', 'clang'], { stdio: 'ignore' }); } catch (e) { skip('clang not found — install the Xcode Command Line Tools (xcode-select --install)'); }
+}
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 for (const t of stale) {
+  if (t.addon) {
+    // -undefined dynamic_lookup: the napi_* symbols are resolved from the host (Node or Electron) at
+    // load time. That is how every Node-API addon links, and why no Node headers or libraries are
+    // needed here: Node-API is a stable C ABI, declared in the .m file itself.
+    const args = ['clang', '-bundle', '-undefined', 'dynamic_lookup', '-fobjc-arc', '-O2', '-mmacosx-version-min=' + MIN_MACOS,
+      ...arches.flatMap(a => ['-arch', a]), ...['AppKit'].concat(t.frameworks || []).flatMap(f => ['-framework', f]), '-o', t.out, t.src];
+    log('compiling ' + t.name + '.node (' + arches.join(' + ') + ')');
+    try { execFileSync(XCRUN, args, { stdio: 'inherit' }); } catch (e) { fail('compile failed: ' + t.name + '.node'); }
+    try { execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', t.out], { stdio: 'ignore' }); } catch (e) { log('warning: ad-hoc codesign failed for ' + t.name + '.node'); }
+    log('built ' + t.name + '.node (' + fs.statSync(t.out).size + ' bytes)');
+    continue;
+  }
   const slices = [];
   for (const arch of arches) {
     const slice = arches.length > 1 ? t.out + '.' + arch : t.out;

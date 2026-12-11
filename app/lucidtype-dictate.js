@@ -66,7 +66,12 @@
           try { api.sendPcm(new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength)); }
           catch (e) { log('sendPcm failed: ' + e.message); }
         },
-        function (level) { stats.frames++; if (level > stats.peak) stats.peak = level; }
+        function (level) {
+          stats.frames++; if (level > stats.peak) stats.peak = level;
+          // Hands-free sessions feed the recording bar's meter from this same stream (no second mic).
+          // RMS speech sits around 0.02-0.2; the square root spreads that across the 0..1 meter.
+          if (msg.levels) { try { api.level(Math.min(1, Math.sqrt(level / 0.2))); } catch (e) {} }
+        }
       ).then(function () {
         if (!running || vad !== mine) { try { mine.stop(); } catch (e) {} return; }   // stopped while the mic opened
         var info = mine.info();
@@ -86,7 +91,7 @@
   }
 
   function stopCapture(msg) {
-    if (!running) return;
+    if (!running) { if (msg && msg.ack) status({ type: 'stopped', token: msg.ack }); return; }
     running = false;
     clearTimeout(hearingTimer);
     var info = vad ? vad.info() : null;
@@ -94,9 +99,12 @@
       log('stopped: ' + stats.sent + ' clip(s) sent, ' + stats.frames + ' audio buffers, loudest level ' +
         stats.peak.toFixed(3) + ' (speech starts at ' + info.threshold + ')');
     }
-    try { if (vad) vad.stop(); } catch (e) {}
+    // flush: ship the words still being spoken (hands-free stops on a keypress, often mid-sentence).
+    try { if (vad) vad.stop(msg && msg.flush ? { flush: true } : undefined); } catch (e) {}
     vad = null;
     if (msg && msg.beep) beep(400);
+    // Sent after any flushed clip, so main knows every clip of this session has been handed over.
+    if (msg && msg.ack) status({ type: 'stopped', token: msg.ack });
   }
 
   api.onCommand(function (msg) {
