@@ -98,9 +98,18 @@ Productivity and media from one surface.
   Filing options: per-date or **per-recurring-meeting folders**, a separate clean
   transcript, and a tidy `details\` layout. Multi-select queues and an on-panel notes
   reader included. → [Meeting](docs/meeting.md)
-- **LucidType dictation** — system-wide voice typing: press a **global hotkey**, speak, and
-  your words appear in an editable box on the panel; press apply and they paste at your **PC
-  cursor** — from any app, whether or not Bedrock Panel is focused. Optional one-tap **Cleanup**
+- **LucidType dictation** — system-wide voice typing, from any app, whether or not Bedrock
+  Panel is focused. Three **dictation modes** (in the editor under the LucidType page's
+  **Hotkeys**, or the tray's **Dictation mode** menu): **Add to the LucidType page** — press a
+  **global hotkey**, speak, and your words appear in an editable box on the panel; the apply
+  hotkey copies them to the clipboard, ready to paste. **Hands-free – raw** — press the hotkey
+  once, talk, press it again, and what you said is pasted at your **PC cursor**. **Hands-free –
+  polished** — the same, cleaned up or restyled first. In the hands-free modes a small
+  **recording bar** shows a level meter, **Raw | Cleanup | Style▾** for that one recording, and
+  an **X** to throw it away; it never takes the cursor from the app you're typing in, and you can
+  drag it by its **⋮** handle. If the AI or the paste fails you don't lose what you said: the bar
+  says why and the text is pasted as is or left on the clipboard. (The hands-free modes are new in the **1.0.2
+  betas**.) Optional one-tap **Cleanup**
   (grammar + filler removal) and **Rewrite** (Professional / Concise / Confident / your own
   prompt) run the text through your locally installed **Claude Code, Codex, or Copilot CLI**
   or **Open WebUI** — no API key — or a direct **OpenAI-compatible endpoint**, and show a
@@ -133,6 +142,12 @@ and wallpapers.
 - **Community apps & wallpapers** — browse and install shared drop-in apps straight from
   **Settings → Drop-In Apps**, write your own, and pull screensaver wallpapers from the
   community collection. → [Apps & drop-ins](docs/apps.md) · [Community apps](docs/community-apps.md) · [Wallpapers](community-wallpapers/)
+- **Messages that take you to the setting** (new in the 1.0.2 betas) — when something needs a setting changed, the
+  message has a button that opens that exact place. A hotkey another program already holds is
+  reported (notice and tray item) and opened in the editor, marked in red; a missing speech server
+  opens **Settings → TTS/STT**; a microphone failure opens the system's microphone page; on a Mac
+  a blocked paste opens a **Pasting** window with the steps (or choose **Clipboard only**); on
+  Linux **Settings → Hardware → Typing** has a **Fix typing access** button (installed `.deb`).
 - **Settings** — choose how it launches, **auto-rotate** through pages on a timer, toggle
   the mic, and tune the knob ring; plus a system-tray menu of quick toggles. → [Settings](docs/settings.md)
 - **Reserved Display (Windows, optional)** — keep ordinary application windows from
