@@ -77,3 +77,19 @@ if [ -f "$RULE_SRC" ]; then
     # a seat, and /dev/uinput is a static node that was created long before this rule existed.
     udevadm trigger --action=add --subsystem-match=hidraw --subsystem-match=misc >/dev/null 2>&1 || true
 fi
+
+# ---- Bedrock Panel: "Fix typing access" helper -------------------------------------------------------
+# The app's button runs this through pkexec after an administrator password. It lives outside /opt (whose
+# directory is group-writable and has a space in its name) so that every directory above it is root-only
+# writable, which the helper itself checks before it does anything. Install it with fixed owner and mode.
+HELPER_SRC='/opt/${sanitizedProductName}/grant-uinput.sh'
+HELPER_DIR='/usr/libexec/bedrock-panel'
+POLICY_SRC='/opt/${sanitizedProductName}/com.bedrockpanel.grant-uinput.policy'
+POLICY_DST='/usr/share/polkit-1/actions/com.bedrockpanel.grant-uinput.policy'
+
+if [ -f "$HELPER_SRC" ] && [ -f "$POLICY_SRC" ]; then
+    install -d -m 0755 -o root -g root "$HELPER_DIR"
+    install -m 0755 -o root -g root "$HELPER_SRC" "$HELPER_DIR/grant-uinput"
+    install -D -m 0644 -o root -g root "$POLICY_SRC" "$POLICY_DST"
+fi
+

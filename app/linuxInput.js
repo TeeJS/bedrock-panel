@@ -60,7 +60,10 @@ function createLinuxInput(options) {
     pointerReady = false;
 
     let out = '';
+    // A replaced helper (reset(), stop()) may still deliver late events; only the current child counts.
+    const current = () => child === proc;
     if (proc.stdout) proc.stdout.on('data', buf => {
+      if (!current()) return;
       out += String(buf);
       let i;
       while ((i = out.indexOf('\n')) >= 0) {
@@ -72,9 +75,10 @@ function createLinuxInput(options) {
         else if (line.startsWith('err')) log('helper: ' + line);
       }
     });
-    if (proc.stderr) proc.stderr.on('data', buf => log('helper stderr: ' + String(buf).trim()));
-    proc.on('error', e => { failed = String(e && e.message); log('keystrokes unavailable — ' + failed); child = null; ready = false; pointerReady = false; });
+    if (proc.stderr) proc.stderr.on('data', buf => current() && log('helper stderr: ' + String(buf).trim()));
+    proc.on('error', e => { if (!current()) return; failed = String(e && e.message); log('keystrokes unavailable — ' + failed); child = null; ready = false; pointerReady = false; });
     proc.on('exit', code => {
+      if (!current()) return;
       child = null; ready = false; pointerReady = false;
       // Exit 2 or 3 is the helper refusing the job (no codes, no permission, no device). Retrying
       // that forever would spawn a process per keystroke, so treat it as permanent.
@@ -112,6 +116,14 @@ function createLinuxInput(options) {
     /** The device exists and the compositor has had time to see it. */
     isReady() { return ready; },
     failure() { return failed; },
+    /**
+     * Forget a permanent failure and drop the helper, so the next call starts a fresh one. Used after the
+     * person has fixed the permission: the old "failed" would otherwise stay until the app restarts.
+     */
+    reset() {
+      stop();
+      failed = null; pointerFailed = null; starting = false;
+    },
     tap,
     keyDown(name) { const c = keymap.codeFor(name); return c === null ? false : send('key ' + c + ' 1'); },
     keyUp(name) { const c = keymap.codeFor(name); return c === null ? false : send('key ' + c + ' 0'); },
