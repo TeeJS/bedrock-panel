@@ -24,17 +24,17 @@ test.afterEach(() => { for (const close of opened.splice(0)) close(); });
 
 // native: what the add-on answers (null = it can't be loaded). grids: the saved pages.
 function rig({ settings = {}, version = '1.0.2-beta.8', native = { permission: () => 'not-granted' }, grids = [{ id: 'p', kind: 'app', app: 'lucidtype', options: {} }] } = {}) {
-  const c = { windows: [], pages: 0, oldKeys: 0, keys: 0, clip: [], saves: 0, opened: [] };
+  const c = { windows: [], pages: 0, asked: 0, now: 0, oldKeys: 0, keys: 0, clip: [], saves: 0, opened: [] };
   class Win extends EventEmitter {
     constructor() { super(); this.webContents = Object.assign(new EventEmitter(), { send() {}, setWindowOpenHandler() {} }); c.windows.push(this); }
     static getFocusedWindow() { return null; }
     isDestroyed() { return !!this.dead; }
     show() {} close() { this.dead = true; this.emit('closed'); } setMenuBarVisibility() {} loadFile() {}
   }
-  const addon = native && Object.assign({ canPrompt: () => false, canControl: () => false, frontmost: () => '42\ncom.apple.mail\nMail', request() {}, pasteCmdV: () => { c.keys++; return true; } }, native);
+  const addon = native && Object.assign({ canPrompt: () => false, canControl: () => false, frontmost: () => '42\ncom.apple.mail\nMail', request() { c.asked++; }, pasteCmdV: () => { c.keys++; return true; } }, native);
   const ctx = vm.createContext({
     LTM, console: { log() {} }, path, setTimeout: f => f(), process: { platform: 'darwin' },
-    require: id => (id === './macPaste' ? { createMacPaste: o => createMacPaste({ ...o, platform: 'darwin', selfPid: 7, setTimeout: f => f(), load: () => { if (!addon) throw new Error('not built'); return addon; } }) } : require(path.join(__dirname, '..', 'app', id))),
+    require: id => (id === './macPaste' ? { createMacPaste: o => createMacPaste({ ...o, platform: 'darwin', selfPid: 7, now: () => c.now, setTimeout: f => f(), load: () => { if (!addon) throw new Error('not built'); return addon; } }) } : require(path.join(__dirname, '..', 'app', id))),
     config: { grids, settings }, LUCIDTYPE_DEFAULTS: { ...LTM.DEFAULTS }, saveConfig: () => { c.saves++; return !c.saveFails; }, refreshTray() {},
     BrowserWindow: Win, nativeTheme: {}, app: { getPath: () => '/Applications/Bedrock Panel.app/Contents/MacOS/x', getVersion: () => version }, URL, shell: { openExternal: u => { c.opened.push(u); return Promise.resolve(); } },
     screen: { getCursorScreenPoint: () => ({}), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 800 } }) },
@@ -109,6 +109,30 @@ test('a paste the Mac blocks: it opens, and the bar\'s button reaches it', async
   r.hf.onBarAction({ type: 'message-action' });
   assert.deepEqual([r.open(), r.c.pages, r.hf.phase()], [1, 2, 'idle']);
   r.close();
+});
+
+test('before macOS 27.3, through main: macOS\'s box first, nothing again within the minute, then its page', async () => {
+  const r = rig({ grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }], native: { permission: () => 'not-granted', canPrompt: () => true } });
+  for (const [t, asked, pages] of [[0, 1, 0], [59999, 1, 0], [60000, 1, 1]]) {
+    r.c.now = t;
+    r.hf.toggle(); r.say('hi');
+    await r.stop();
+    assert.deepEqual([r.c.asked, r.c.pages, r.c.bar.message, r.open()], [asked, pages, LTM.TEXT.pasteNoAccessibility, 1]);
+    r.c.closeMessage();
+  }
+  r.close();
+});
+
+test('an app not on the list: said once, then quiet for a minute', async () => {
+  const r = rig({ grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }], native: { permission: () => 'chosen-apps' } });
+  for (const [t, phase] of [[0, 'message'], [59999, 'idle'], [60000, 'message']]) {
+    r.c.now = t;
+    r.hf.toggle(); r.say('hi');
+    await r.stop();
+    assert.equal(r.hf.phase(), phase, 'at ' + t);
+    if (phase === 'message') { assert.equal(r.c.bar.message, LTM.TEXT.pasteNotListed('Mail')); r.c.closeMessage(); }
+  }
+  assert.deepEqual([r.c.keys, r.open(), r.c.pages], [3, 0, 0]);
 });
 
 test('a mode switch while a message shows waits for it to close', async () => {

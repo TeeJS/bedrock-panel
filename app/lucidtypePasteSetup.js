@@ -5,7 +5,8 @@
  *
  * It opens by itself when a paste was blocked or hands-free is switched on without the permission, and
  * from the recording bar's and the editor's buttons. Opening it for a blocked paste also opens macOS's
- * own page beside it, so nobody ever has to look for a setting (T.J. #1264).
+ * own page (or, before 27.3, first its permission box) beside it, so nobody ever has to look for a
+ * setting (T.J. #1264).
  *
  * view(...) is pure (what the window shows); createPasteSetup(...) is the window.
  */
@@ -93,8 +94,9 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
     }
     if (channel === 'paste-setup-close') { if (win && !win.isDestroyed()) win.close(); }
   }
-  // takeThere: also open macOS's page (a blocked paste, the bar's button). The window floats, so its
-  // steps stay readable beside System Settings.
+  // takeThere: also open macOS's page (true: the bar's button), or just one of its two screens (a blocked
+  // paste: 'ask' = the permission box, 'page' = the page). The window floats, so its steps stay readable
+  // beside System Settings.
   function open(takeThere) {
     saveFailed = false;
     if (win && !win.isDestroyed()) { win.show(); push(); }
@@ -115,7 +117,11 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
       win.loadFile(path.join(__dirname, 'lucidtype-paste.html'));
       timer = setInterval(push, POLL_MS);
     }
-    if (takeThere && ['not-granted', 'chosen-apps'].includes(macPaste.permission()) && getMethod() !== CLIPBOARD_ONLY) goToPage();
+    if (takeThere && ['not-granted', 'chosen-apps'].includes(macPaste.permission()) && getMethod() !== CLIPBOARD_ONLY) {
+      if (takeThere === 'ask') { say('pasting setup: asking macOS (' + macPaste.permission() + ')'); macPaste.request(); }
+      else if (takeThere === 'page') { say('pasting setup: opening the macOS page (' + macPaste.permission() + ')'); openPage(); }
+      else goToPage();
+    }
   }
   // Hands-free was just switched on: only speak up when something is actually missing.
   function openIfNeeded() {

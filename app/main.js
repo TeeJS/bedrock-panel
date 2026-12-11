@@ -2610,7 +2610,7 @@ function setupMacPaste() {
       w.webContents.paste();
       return true;
     },
-    openSetup: () => pasteSetup.open(true),
+    openSetup: how => pasteSetup.open(how),
   });
   pasteSetup = createPasteSetup({ BrowserWindow, screen, macPaste, log,
     getMethod: lucidPasteMethod,

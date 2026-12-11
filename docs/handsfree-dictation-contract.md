@@ -108,9 +108,11 @@ darwin, or when the addon is missing or the method doesn't exist. Each case is l
 The same rules as LucidType. On a Mac `pasteAtCursor` hands over to `macPaste.paste(text, isCurrent)`.
 - The text always goes on the clipboard first. Nothing retries when the permission changes later.
 - **Not allowed:** no key is pressed. The bar shows `TEXT.pasteNoAccessibility` with a button, and the
-  "Pasting" window plus macOS's own page open by themselves (at most once a minute).
+  "Pasting" window plus macOS's own page open by themselves (at most once a minute). Before macOS 27.3, the
+  first time in a run it is macOS's own permission box instead of the page.
 - **macOS 27.3+ "Choose Apps", and this app isn't chosen:** Cmd+V is still tried, then the bar says so
-  (`TEXT.pasteNotListed`) with the same button. Nothing opens by itself.
+  (`TEXT.pasteNotListed`) with the same button, at most once a minute per app; in between it counts as
+  pasted. Nothing opens by itself.
 - **Clipboard only** (`settings.handsfreePaste`): no key and no permission; the bar says the text is ready.
 - **The add-on won't load:** no key, and the old keystroke code is never used instead; "Clipboard only"
   still works. The bar's button leads to the window, which offers the download.

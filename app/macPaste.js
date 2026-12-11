@@ -10,7 +10,8 @@
  *   ok                        pasted, or (clipboardOnly) the user chose to press Cmd+V themselves
  *   reason 'accessibility'    macOS blocks us: nothing was pressed, and the setup opens by itself
  *   reason 'not-listed'       27.3+ "choose apps" and this app isn't chosen: Cmd+V was still tried, since
- *                             macOS's per-app answer may be wrong and a blocked keystroke is just dropped
+ *                             macOS's per-app answer may be wrong and a blocked keystroke is just dropped.
+ *                             Said at most once a minute per app; in between it counts as pasted (ok)
  *   reason 'no-addon'         this copy of the app has no working add-on: nothing was pressed
  *   reason 'check-failed'     the add-on couldn't say what macOS allows: our fault, so never blamed on macOS
  *   reason 'cancelled' / 'error'
@@ -20,7 +21,7 @@ const path = require('path');
 
 const ADDON = path.join(__dirname, 'native', 'mac', 'keystrokes.node').replace('app.asar', 'app.asar.unpacked');
 const SETTLE_MS = 30;          // clipboard write -> Cmd+V
-const OPEN_EVERY_MS = 60000;   // a blocked paste opens the setup at most once a minute
+const NOTICE_EVERY_MS = 60000;   // LucidType's noticeDue: the setup opens, and each app is named, at most once a minute
 
 function createMacPaste(options) {
   const o = options || {};
@@ -34,7 +35,7 @@ function createMacPaste(options) {
   const clipboardWrite = o.clipboardWrite;                         // text -> Promise
   const clipboardOnly = o.clipboardOnly || (() => false);          // the user's Paste method
   const pasteIntoSelf = o.pasteIntoSelf || (() => false);          // one of our own windows is in front
-  const openSetup = o.openSetup || (() => {});                     // 'blocked' -> take the user to the right page
+  const openSetup = o.openSetup || (() => {});                     // a blocked paste: 'ask' = macOS's own permission box, 'page' = its settings page
 
   let addon;   // undefined = not tried yet, null = unavailable
   function native() {
@@ -61,12 +62,20 @@ function createMacPaste(options) {
     return { pid: Number(pid) || 0, bundleId: bundleId || '', name: name || '' };
   }
 
-  let lastOpened = -Infinity;
+  const lastNotice = new Map();   // per app; '' = blocked altogether
+  function noticeDue(key) {
+    if (lastNotice.has(key) && now() - lastNotice.get(key) < NOTICE_EVERY_MS) return false;
+    lastNotice.set(key, now());
+    return true;
+  }
+
+  let asked = false;   // macOS's own box comes up by itself once per run, where macOS still has one (before 27.3)
   function blocked() {
     log('macOS has not allowed Bedrock Panel to paste (' + permission() + '); the text is on the clipboard');
-    if (now() - lastOpened >= OPEN_EVERY_MS) {
-      lastOpened = now();
-      try { openSetup('blocked'); } catch (e) { log('opening the pasting setup failed: ' + (e && e.message)); }
+    if (noticeDue('')) {
+      const first = !asked;
+      asked = true;
+      try { openSetup(first && canPrompt() ? 'ask' : 'page'); } catch (e) { log('opening the pasting setup failed: ' + (e && e.message)); }
     }
     return { ok: false, reason: 'accessibility' };
   }
@@ -90,10 +99,10 @@ function createMacPaste(options) {
     if (!call('pasteCmdV', false)) return { ok: false, reason: 'error' };
     if (listed) return { ok: true };
     log('"' + front.name + '" (' + front.bundleId + ') is not among the apps chosen for Bedrock Panel; tried anyway');
-    return { ok: false, reason: 'not-listed', app: front.name };
+    return noticeDue(front.name) ? { ok: false, reason: 'not-listed', app: front.name } : { ok: true };
   }
 
   return { supported, permission, canPrompt, canControl, request, frontmost, paste };
 }
 
-module.exports = { createMacPaste, ADDON, OPEN_EVERY_MS };
+module.exports = { createMacPaste, ADDON, NOTICE_EVERY_MS };

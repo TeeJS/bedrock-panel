@@ -3,19 +3,19 @@
 // rules are LucidType's; the native add-on is a fake here.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createMacPaste, OPEN_EVERY_MS } = require('../app/macPaste');
+const { createMacPaste, NOTICE_EVERY_MS } = require('../app/macPaste');
 
 function rig(o = {}) {
-  const c = { wrote: [], keys: 0, opened: 0, self: 0, timers: [], now: 0 };
+  const c = { wrote: [], keys: 0, opened: 0, how: [], self: 0, timers: [], now: 0 };
   const st = { perm: 'granted', front: '42\ncom.apple.mail\nMail', listed: [], clipboardOnly: false, self: true, keyOk: true, ...o };
   const m = createMacPaste({
     platform: st.platform || 'darwin', log: () => {}, selfPid: 7, now: () => c.now,
-    load: st.load || (() => ({ permission: () => st.perm, canPrompt: () => false, canControl: b => st.listed.includes(b), frontmost: () => st.front, request() {}, pasteCmdV: () => { c.keys++; return st.keyOk; } })),
+    load: st.load || (() => ({ permission: () => st.perm, canPrompt: () => !!st.canPrompt, canControl: b => st.listed.includes(b), frontmost: () => st.front, request() {}, pasteCmdV: () => { c.keys++; return st.keyOk; } })),
     setTimeout: f => (st.hold ? c.timers.push(f) : f()),
     clipboardWrite: t => { if (st.clipFail) return Promise.reject(new Error('no')); c.wrote.push(t); return Promise.resolve(); },
     clipboardOnly: () => st.clipboardOnly,
     pasteIntoSelf: () => { c.self++; return st.self; },
-    openSetup: () => { c.opened++; },
+    openSetup: how => { c.opened++; c.how.push(how); },
   });
   return { m, c, st };
 }
@@ -42,12 +42,27 @@ test('not allowed: no key is pressed, the text stays on the clipboard, and the s
 test('the setup opens by itself at most once a minute', async () => {
   const { m, c } = rig({ perm: 'not-granted' });
   await m.paste('a');
-  c.now = OPEN_EVERY_MS - 1;
+  c.now = NOTICE_EVERY_MS - 1;
   await m.paste('b');
   assert.equal(c.opened, 1);
-  c.now = OPEN_EVERY_MS;
+  c.now = NOTICE_EVERY_MS;
   await m.paste('c');
   assert.equal(c.opened, 2);
+});
+
+test('before macOS 27.3: the first blocked paste brings up macOS\'s own box, later ones its page', async () => {
+  const { m, c } = rig({ perm: 'not-granted', canPrompt: true });
+  for (const t of [0, NOTICE_EVERY_MS - 1, NOTICE_EVERY_MS, NOTICE_EVERY_MS * 2]) {
+    c.now = t;
+    assert.deepEqual(await m.paste('x'), { ok: false, reason: 'accessibility' });
+  }
+  assert.deepEqual(c.how, ['ask', 'page', 'page'], 'the box once, and never both');
+});
+
+test('from macOS 27.3 there is no such box: always the page', async () => {
+  const { m, c } = rig({ perm: 'not-granted' });
+  for (const t of [0, NOTICE_EVERY_MS]) { c.now = t; await m.paste('x'); }
+  assert.deepEqual(c.how, ['page', 'page']);
 });
 
 test('the add-on fails to answer: our fault, never reported as macOS saying no', async () => {
@@ -66,6 +81,30 @@ test('chosen apps: a listed app pastes; another one is tried, named, and does no
   assert.deepEqual(await other.m.paste('x'), { ok: false, reason: 'not-listed', app: 'Mail' });
   assert.equal(other.c.keys, 1);
   assert.equal(other.c.opened, 0);
+});
+
+test('an app that is not listed is named at most once a minute, each app on its own; the key is pressed every time', async () => {
+  const { m, c, st } = rig({ perm: 'chosen-apps' });
+  const mail = '42\ncom.apple.mail\nMail', notes = '43\ncom.apple.Notes\nNotes';
+  const warned = { ok: false, reason: 'not-listed' }, quiet = { ok: true };
+  let keys = 0;
+  for (const [t, front, want] of [[0, mail, { ...warned, app: 'Mail' }], [1, mail, quiet], [1, notes, { ...warned, app: 'Notes' }],
+    [NOTICE_EVERY_MS - 1, mail, quiet], [NOTICE_EVERY_MS, mail, { ...warned, app: 'Mail' }], [NOTICE_EVERY_MS, notes, quiet], [NOTICE_EVERY_MS + 1, notes, { ...warned, app: 'Notes' }]]) {
+    c.now = t; st.front = front;
+    assert.deepEqual(await m.paste('x'), want, front + ' at ' + t);
+    assert.equal(c.keys, ++keys);
+  }
+  // A keystroke that could not even be sent is reported, minute or not.
+  st.keyOk = false;
+  assert.deepEqual(await m.paste('x'), { ok: false, reason: 'error' });
+});
+
+test('naming an app does not use up a blocked paste\'s minute', async () => {
+  const { m, c, st } = rig({ perm: 'chosen-apps' });
+  await m.paste('x');
+  st.perm = 'not-granted';
+  await m.paste('x');
+  assert.equal(c.opened, 1);
 });
 
 test('clipboard only: no key, no permission check, no setup', async () => {

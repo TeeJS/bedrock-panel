@@ -95,6 +95,23 @@ test('before macOS 27.3 the app asks macOS too', () => {
   c.close();
 });
 
+test('a blocked paste opens the window with just one of macOS\'s two screens', () => {
+  for (const canPrompt of [true, false]) {
+    const { s, c } = rig({ canPrompt });
+    s.open('ask');
+    assert.deepEqual([c.asked, c.pages, c.windows.length], [1, 0, 1]);
+    s.open('page');
+    assert.deepEqual([c.asked, c.pages, c.windows.length], [1, 1, 1]);
+    c.close();
+  }
+  for (const how of ['ask', 'page']) {
+    const { s, c } = rig({ canPrompt: true, method: 'clipboard' });
+    s.open(how);
+    assert.deepEqual([c.asked, c.pages], [0, 0]);
+    c.close();
+  }
+});
+
 test('switching on hands-free opens it only when something is missing', () => {
   for (const [o, want] of [[{}, true], [{ permission: 'unavailable' }, true], [{ permission: 'error' }, false], [{ permission: 'granted' }, false], [{ permission: 'chosen-apps' }, false], [{ method: 'clipboard' }, false]]) {
     const { s, c } = rig(o);
