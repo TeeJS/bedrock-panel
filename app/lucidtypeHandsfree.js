@@ -184,7 +184,10 @@ function createHandsfree(deps) {
       if (reason === 'not-listed') return showThenClose(M.TEXT.pasteNotListed(pr.app), M.LIMITS.PASTE_FAIL_MS, 'warn', M.ACTIONS.pasteSetup);
       if (reason === 'no-addon') return showThenClose(M.TEXT.pasteNoAddon, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteFix);
       if (reason === 'check-failed') return showThenClose(M.TEXT.pasteCheckFailed, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteFix);
-      return showThenClose(reason === 'uinput' ? M.TEXT.pasteNoUinput : M.TEXT.pasteFailed, M.LIMITS.PASTE_FAIL_MS);
+      // Linux: the button opens Settings → Hardware → Typing (status + the fix where installed). The text
+      // stays on the clipboard; nothing is pasted again by the button or the fix.
+      if (reason === 'uinput') return showThenClose(M.TEXT.pasteNoUinput, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.typingAccess);
+      return showThenClose(M.TEXT.pasteFailed, M.LIMITS.PASTE_FAIL_MS);
     }
     if (aiError) return showThenClose(pr.clipboardOnly || quiet ? M.TEXT.aiFailedClipboard(aiError) : M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
     // Part of the dictation is missing: say so after pasting what got through (#20, as v0.3.0 does).

@@ -348,7 +348,12 @@ const DEFAULT_SETTINGS = { launchMode: 'editor', micOnLaunch: false, reservedDis
 // touch-only — click-through and never the key window, the way DK-Suite builds its panel (false).
 function panelInputEnabled() { return appSettings().panelInput !== false; }
 const actionDeps = { fs, shell, exec, execFile, spawn, platform: process.platform, log: message => console.log(message) };
-const mediaKeys = createMediaKeys({ log: message => console.log(message), ensureTrusted: macPermissions.supported ? macPermissions.ensureTrusted : null,
+// Linux: ONE virtual keyboard, shared by typing (mediaKeys) and Settings → Hardware's typing status and
+// "Fix typing access" (linuxTypingAccess.js), so the status shows the keyboard that actually types.
+const linuxTypingInput = process.platform === 'linux' ? require('./linuxInput').createLinuxInput({ log: m => console.log('[input] ' + m) }) : null;
+const linuxTypingAccess = linuxTypingInput ? require('./linuxTypingAccess').createTypingAccess({ input: linuxTypingInput,
+  fix: require('./linuxDeviceFix').createDeviceFix({ input: linuxTypingInput, log: m => console.log('[typing] ' + m) }) }) : null;
+const mediaKeys = createMediaKeys({ log: message => console.log(message), linuxInput: linuxTypingInput, ensureTrusted: macPermissions.supported ? macPermissions.ensureTrusted : null,
   // Hands-free paste readiness: a NON-prompting Accessibility check (ensureTrusted prompts).
   isTrusted: macPermissions.supported ? () => systemPreferences.isTrustedAccessibilityClient(false) : null,
   // Linux only: its virtual pointer reports an absolute position across the whole desktop, so the
@@ -2638,6 +2643,7 @@ function onLucidMessageAction(id) {
   if (id === LTM.ACTIONS.pasteSetup.id && pasteSetup) pasteSetup.open('page');
   // The same allowlisted route the page's notice button uses (openSettingsTab), cold or warm.
   else if (id === LTM.ACTIONS.sttSettings.id && !openSettingsTab('ttsstt')) console.log('[lucidtype] could not open Settings → TTS/STT');
+  else if (id === LTM.ACTIONS.typingAccess.id && !openSettingsTab('hardware-typing')) console.log('[lucidtype] could not open Settings → Hardware → Typing');
 }
 // The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
 function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
@@ -3805,7 +3811,7 @@ function createWelcomeWindow() {
 
 // Settings tabs a message may open directly (T.J.'s rule: take the user to the setting,
 // never tell them where it is). Each id is a tab in config.js's settings view.
-const OPENABLE_SETTINGS_TABS = ['ttsstt'];
+const OPENABLE_SETTINGS_TABS = ['ttsstt', 'hardware-typing'];   // 'hardware-typing': Hardware, scrolled to Typing (Linux)
 // Opens (or raises) the editor on one Settings tab. False for an id that isn't allowlisted.
 function openSettingsTab(tab) {
   if (!OPENABLE_SETTINGS_TABS.includes(tab)) return false;
@@ -5203,8 +5209,17 @@ app.whenReady().then(async () => {
     // Installed by the deb's postinst, or by hand. Either location counts as active.
     const installed = ['/usr/lib/udev/rules.d/' + RULE, '/etc/udev/rules.d/' + RULE]
       .find(p => { try { return fs.existsSync(p); } catch (err) { return false; } }) || null;
-    return { source, installed, managed: !!installed && installed.startsWith('/usr/lib/') };
+    // typing: the virtual keyboard's REAL state (not inferred from the rule) and whether this install has the fix.
+    return { source, installed, managed: !!installed && installed.startsWith('/usr/lib/'), typing: linuxTypingAccess ? linuxTypingAccess.status() : null };
   });
+  // Linux: the authenticated "Fix typing access" (polkit asks for the password; we never see it). It only
+  // reports whether LATER typing works; a paste that already failed is never replayed.
+  ipcMain.handle('linuxTyping:fix', (e) => {
+    if (!isFrom(e, configWin) || !linuxTypingAccess) return { ok: false, status: 'unavailable', message: 'This install has no typing-access fix.' };
+    return linuxTypingAccess.run().catch(err => ({ ok: false, status: 'failed', message: 'The fix did not finish: ' + (err && err.message) }));
+  });
+  // Linux: try the virtual keyboard again without privileges (after the rule was installed by hand).
+  ipcMain.handle('linuxTyping:recheck', (e) => (isFrom(e, configWin) && linuxTypingAccess) ? linuxTypingAccess.recheck() : { started: false });
   ipcMain.handle('getAppVersion', (e) => isFrom(e, configWin) ? app.getVersion() : null);
   // App updates (updater.js): status for Settings > Software > Updates, a manual check, reopen the prompt.
   ipcMain.handle('updates:getStatus', (e) => (isFrom(e, configWin) && appUpdater) ? appUpdater.getStatus() : null);

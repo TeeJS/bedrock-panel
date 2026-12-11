@@ -71,7 +71,7 @@ const TEXT = Object.freeze({
   pasteNotListed: app => 'Nothing in ' + shortName(app) + '? Press ⌘V: the Mac may not allow pasting there.',
   aiFailedClipboard: reason => withReason('The AI step failed (', reason, '), so what you said is on the clipboard: press ⌘V.'),
   clipboardReady: 'Your text is on the clipboard. Press ⌘V to paste it.',
-  pasteNoUinput: 'Can\'t paste: no /dev/uinput access (see the Linux setup guide). Text is on the clipboard.',
+  pasteNoUinput: "Can't paste: typing is blocked on this computer. Text is on the clipboard.",   // with ACTIONS.typingAccess (Linux)
   pasteFailed: 'Couldn\'t paste. The text is on the clipboard.',
   // Shown as a system notification: the bar itself is what failed to open (room #1534).
   barFailedTitle: "Bedrock Panel: dictation didn't start",
@@ -85,6 +85,7 @@ const ACTIONS = Object.freeze({
   pasteSetup: Object.freeze({ id: 'paste-setup', label: 'Set up pasting…' }),
   pasteFix: Object.freeze({ id: 'paste-setup', label: 'Fix pasting…' }),   // the same window, when the fault is ours
   sttSettings: Object.freeze({ id: 'open-stt-settings', label: 'Open TTS/STT settings' }),   // the editor's TTS/STT tab
+  typingAccess: Object.freeze({ id: 'open-typing-access', label: 'Open typing settings' }),   // Linux: Settings → Hardware → Typing
 });
 
 // Timings and sizes, copied as-is from LucidType v0.3.0 (#860 [D] items).

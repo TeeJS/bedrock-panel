@@ -71,3 +71,14 @@ test('only the latest early request is kept', async () => {
   await ed.ctx.startupDone; await settle();
   assert.strictEqual(ed.ctx.state().settingsTab, 'ttsstt');
 });
+
+test('a section target (Linux typing) opens its tab and scrolls that section into view', async () => {
+  const ed = bootEditor();
+  ed.releaseConfig();
+  await ed.ctx.startupDone; await settle();
+  const scrolled = [];
+  ed.ctx.document = { querySelector: () => ({ scrollTop: 50 }), getElementById: id => ({ scrollIntoView: () => scrolled.push(id) }) };
+  ed.send('hardware-typing'); await settle();
+  assert.deepStrictEqual({ ...ed.ctx.state() }, { view: 'settings', settingsTab: 'hardware' });
+  assert.deepStrictEqual(scrolled, ['secLinuxTyping']);
+});

@@ -16,6 +16,8 @@ function makeSettingsTabQueue(go) {
   if (IS_MAC) document.documentElement.classList.add('mac');   // html.mac: config.html scopes the always-visible scrollbars to macOS
   let macPermFocusHooked = false;   // one window-focus listener for the macOS permissions block, however often Settings re-renders
   let linuxUdevFocusHooked = false;   // same, for the Linux device-access block: re-check after the user runs the command
+  // Linux typing block (Settings → Hardware → Typing): survives re-renders (window focus re-renders it).
+  const linuxTyping = { busy: false, result: null, polls: 0 };
   const VOICE_APPS = ['ai-voice'];   // apps with STT/TTS voice (one app, five backends)
   // Mirrors DEFAULT_CLEANUP_PROMPT + REWRITE_PRESETS in lucidtypeAI.js — pre-filled in the editable prompt boxes.
   const LT_DEFAULT_CLEANUP_PROMPT = "Fix the grammar, spelling, and punctuation in the user's text. Preserve the author's original wording, tone, and voice as much as possible. Remove filler words (uh, er, ah, um, mm, like when unnecessary), combine fragmented or run-on sentences into clear ones, and drop false starts and repeated words, while keeping the original meaning and voice. Output only the corrected text, with no preamble, quotes, or explanation.";
@@ -4943,7 +4945,9 @@ ${IS_MAC ? `
       <p class="sectitle">Device access</p>
       <details class="hint"><summary>Linux keeps raw HID devices root-only, so the knob and touchscreen stay invisible until a udev rule grants your user access. This is a one-time step.</summary> Copy <code>packaging/linux/70-bedrock-panel.rules</code> to <code>/etc/udev/rules.d/</code>, run <code>sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</code>, then unplug and replug the console. The same rule covers <code>/dev/uinput</code>, which macros and media keys use. Device Diagnostics names this as the cause when an open is refused. Full steps: <code>docs/linux.md</code>.</details>
       <div id="sLinuxUdev"></div>
-      <details class="hint"><summary>There is no touch-binding wizard on Linux, and none is needed.</summary> Windows binds any generic touchscreen to the primary display and needs a wizard to undo that; Linux binds a digitizer to the output its USB device reports, and Bedrock Panel reads the panel's touch reports over HID itself rather than through the desktop's pointer.</details>` : `
+      <details class="hint"><summary>There is no touch-binding wizard on Linux, and none is needed.</summary> Windows binds any generic touchscreen to the primary display and needs a wizard to undo that; Linux binds a digitizer to the output its USB device reports, and Bedrock Panel reads the panel's touch reports over HID itself rather than through the desktop's pointer.</details>
+      <p class="sectitle" id="secLinuxTyping">Typing</p>
+      <div id="sLinuxTyping"></div>` : `
       <p class="sectitle">Touchscreen</p>
       <details class="hint"><summary>If touches land on the wrong monitor, click <b>Set up touchscreen</b>.</summary> Bedrock Panel launches Windows' built-in touch-identify wizard (the one Microsoft buried behind the broken-in-24H2 Tablet PC Settings UI) — accept the UAC prompt, then <b>press Enter on your keyboard</b> to skip past your other monitors as the prompt cycles through them, and <b>tap the panel with your finger</b> only when the prompt appears on the panel. That writes a persistent binding under <code>HKLM\\…\\Wisp\\Pen\\Digimon</code> that survives reboot, sleep, and primary-display swaps.</details>
       <details class="hint"><summary><b>Clear all calibrations</b> wipes any old <code>tabcal</code> coordinate calibration.</summary> You don't normally need it — only run it if your taps land on the right display but are visibly off-target.</details>
@@ -6411,13 +6415,54 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
       // the udev rule itself, so there is nothing to do there and we say so. A source checkout or an
       // AppImage has no installer, so print the exact command for THIS install — inside a mounted
       // AppImage the rule sits on a temporary mount, so the path cannot come from a doc.
+      // Typing: the virtual keyboard's REAL state from main (not inferred from the rule above), and the
+      // authenticated fix only where this install has it. A paste that already failed is never replayed.
+      const renderLinuxTyping = t => {
+        const el = document.getElementById("sLinuxTyping");
+        if (!el) return;
+        if (!t) { el.innerHTML = ""; return; }
+        const busy = linuxTyping.busy || t.fixRunning;
+        const pill = t.keyboard === "ready" ? `<span class="stpill ok">ready</span>` : t.keyboard === "blocked" ? `<span class="stpill err">blocked</span>` : `<span class="stpill off">checking</span>`;
+        const line = t.keyboard === "ready" ? "Virtual keyboard ready — paste, macros and media keys can type"
+          : t.keyboard === "blocked" ? "Virtual keyboard not available — paste, macros and media keys can't type" : "Checking the virtual keyboard…";
+        let html = `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">${line}</span>${pill}</div>`;
+        if (t.keyboard === "blocked" && t.failure) html += `<p class="hint">Reason: ${esc(t.failure)}</p>`;
+        if (busy) html += `<div class="row"><button id="sTypingFix" disabled>Waiting for the administrator password…</button></div>`
+          + `<p class="hint">Enter the password in the system dialog, or cancel it there.</p>`;
+        else if (t.keyboard === "blocked" && t.fixAvailable) html += `<div class="row"><button id="sTypingFix">Fix typing access</button></div>`
+          + `<p class="hint">Asks for an administrator password, then checks that the virtual keyboard works. Text that couldn't be pasted stays on the clipboard; nothing is typed again.</p>`;
+        else if (t.keyboard === "blocked") html += `<p class="hint">This install has no built-in typing fix (the .deb package includes one). <code>docs/linux.md</code> → “Macros, media keys, and typed text” has the manual steps. Afterwards:</p>`
+          + `<div class="row"><button id="sTypingRecheck">Check again</button></div>`;
+        const r = linuxTyping.result;
+        if (r && !busy) html += `<p class="hint" style="color:${r.ok ? "#7fb59a" : "#e88"}">${esc(r.message || "")}</p>`;
+        el.innerHTML = html;
+        const sec = document.getElementById("secLinuxTyping");
+        if (sec && sec.dataset.scrollPending) { delete sec.dataset.scrollPending; sec.scrollIntoView({ block: "start" }); }
+        const fixBtn = document.getElementById("sTypingFix");
+        if (fixBtn && !busy) fixBtn.onclick = () => {
+          linuxTyping.busy = true; linuxTyping.result = null; renderLinuxTyping(Object.assign({}, t, { fixRunning: true }));
+          Promise.resolve(configApi.fixLinuxTyping ? configApi.fixLinuxTyping() : { ok: false, message: "This install has no typing-access fix." })
+            .catch(e => ({ ok: false, message: "The fix did not finish: " + (e && e.message) }))
+            .then(res => { linuxTyping.busy = false; linuxTyping.result = res || { ok: false, message: "No result." }; renderLinuxUdev(); });
+        };
+        const reBtn = document.getElementById("sTypingRecheck");
+        if (reBtn) reBtn.onclick = () => {
+          linuxTyping.result = null; linuxTyping.polls = 0;
+          Promise.resolve(configApi.recheckLinuxTyping && configApi.recheckLinuxTyping()).catch(() => {}).then(renderLinuxUdev);
+        };
+        // A fresh keyboard takes a moment to appear: look again a few times, then stop.
+        if (t.keyboard === "starting" && linuxTyping.polls < 10) { linuxTyping.polls++; setTimeout(renderLinuxUdev, 1000); }
+        else if (t.keyboard !== "starting") linuxTyping.polls = 0;
+      };
       const renderLinuxUdev = () => {
         const el = document.getElementById("sLinuxUdev");
         if (!el || !configApi.getLinuxDeviceAccess) return;
-        configApi.getLinuxDeviceAccess().then(info => {
+        // Typing renders AFTER the rule block (finally): that block's height moves the Typing section, and
+        // a pending scroll to Typing must run once the layout above it is final.
+        configApi.getLinuxDeviceAccess().then(info => { try {
           if (!info) { el.innerHTML = ""; return; }
           if (info.installed) {
-            el.innerHTML = `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">Device access rule installed${info.managed ? " by the package" : ""} at <code>${esc(info.installed)}</code></span><span class="stpill ok">active</span></div>`
+            el.innerHTML = `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">Device access rule installed${info.managed ? " by the package" : ""} at <code>${esc(info.installed)}</code></span><span class="stpill ok">installed</span></div>`
               + `<p class="hint">If the knob or touchscreen still is not detected, unplug the console and plug it back in — the permission is applied when the device connects.</p>`;
             return;
           }
@@ -6432,7 +6477,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
             + `<div class="row"><button id="sUdevCopy">Copy command</button><span id="sUdevMsg" class="hint" style="margin:0 0 0 10px"></span></div>`;
           const b = document.getElementById("sUdevCopy"), m = document.getElementById("sUdevMsg");
           if (b) b.onclick = () => navigator.clipboard.writeText(cmd).then(() => { m.textContent = "Copied."; }, () => { m.textContent = "Select the text above and copy it."; });
-        }).catch(() => {});
+        } finally { renderLinuxTyping(info && info.typing); } }).catch(() => {});
       };
       renderLinuxUdev();
       if (!linuxUdevFocusHooked) { linuxUdevFocusHooked = true; window.addEventListener("focus", renderLinuxUdev); }
@@ -7359,11 +7404,17 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
   // A message elsewhere (e.g. "No speech server is set up yet.") can open the editor on one Settings
   // tab. Main sends that at did-finish-load, before the async start-up below has the config, so the
   // listener is registered now and a request that arrives early waits until the editor is ready.
-  const settingsNav = makeSettingsTabQueue(async tab => {
+  const settingsNav = makeSettingsTabQueue(async target => {
+    // A target is a tab, or a tab plus the section to scroll to (main's OPENABLE_SETTINGS_TABS).
+    const [tab, section] = ({ 'hardware-typing': ['hardware', 'secLinuxTyping'] })[target] || [target, ''];
     settingsTab = tab;
     if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
     render();
     const sc = document.querySelector('.col.editor'); if (sc) sc.scrollTop = 0;
+    const sec = section && document.getElementById(section);
+    // Scroll now, and again once the section's own content has loaded (it fills in asynchronously, and
+    // a section near the end of the page can't be scrolled to before the page is that long).
+    if (sec) { sec.scrollIntoView({ block: 'start' }); if (sec.dataset) sec.dataset.scrollPending = '1'; }
   });
   if (configApi.onOpenSettingsTab) configApi.onOpenSettingsTab(settingsNav.request);
 
