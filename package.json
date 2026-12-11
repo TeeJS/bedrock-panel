@@ -177,6 +177,14 @@
         {
           "from": "packaging/linux/70-bedrock-panel.rules",
           "to": "70-bedrock-panel.rules"
+        },
+        {
+          "from": "packaging/linux/grant-uinput.sh",
+          "to": "grant-uinput.sh"
+        },
+        {
+          "from": "packaging/linux/com.bedrockpanel.grant-uinput.policy",
+          "to": "com.bedrockpanel.grant-uinput.policy"
         }
       ]
     },

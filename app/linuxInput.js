@@ -112,6 +112,14 @@ function createLinuxInput(options) {
     /** The device exists and the compositor has had time to see it. */
     isReady() { return ready; },
     failure() { return failed; },
+    /**
+     * Forget a permanent failure and drop the helper, so the next call starts a fresh one. Used after the
+     * person has fixed the permission: the old "failed" would otherwise stay until the app restarts.
+     */
+    reset() {
+      stop();
+      failed = null; pointerFailed = null; starting = false;
+    },
     tap,
     keyDown(name) { const c = keymap.codeFor(name); return c === null ? false : send('key ' + c + ' 1'); },
     keyUp(name) { const c = keymap.codeFor(name); return c === null ? false : send('key ' + c + ' 0'); },
