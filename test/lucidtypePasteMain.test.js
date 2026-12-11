@@ -23,7 +23,7 @@ const opened = [];
 test.afterEach(() => { for (const close of opened.splice(0)) close(); });
 
 // native: what the add-on answers (null = it can't be loaded). grids: the saved pages.
-function rig({ version = '1.0.2-beta.8', native = { permission: () => 'not-granted' }, grids = [{ id: 'p', kind: 'app', app: 'lucidtype', options: {} }] } = {}) {
+function rig({ settings = {}, version = '1.0.2-beta.8', native = { permission: () => 'not-granted' }, grids = [{ id: 'p', kind: 'app', app: 'lucidtype', options: {} }] } = {}) {
   const c = { windows: [], pages: 0, oldKeys: 0, keys: 0, clip: [], saves: 0, opened: [] };
   class Win extends EventEmitter {
     constructor() { super(); this.webContents = Object.assign(new EventEmitter(), { send() {}, setWindowOpenHandler() {} }); c.windows.push(this); }
@@ -35,7 +35,7 @@ function rig({ version = '1.0.2-beta.8', native = { permission: () => 'not-grant
   const ctx = vm.createContext({
     LTM, console: { log() {} }, path, setTimeout: f => f(), process: { platform: 'darwin' },
     require: id => (id === './macPaste' ? { createMacPaste: o => createMacPaste({ ...o, platform: 'darwin', selfPid: 7, setTimeout: f => f(), load: () => { if (!addon) throw new Error('not built'); return addon; } }) } : require(path.join(__dirname, '..', 'app', id))),
-    config: { grids }, LUCIDTYPE_DEFAULTS: { ...LTM.DEFAULTS }, saveConfig: () => { c.saves++; return true; }, refreshTray() {},
+    config: { grids, settings }, LUCIDTYPE_DEFAULTS: { ...LTM.DEFAULTS }, saveConfig: () => { c.saves++; return !c.saveFails; }, refreshTray() {},
     BrowserWindow: Win, nativeTheme: {}, app: { getPath: () => '/Applications/Bedrock Panel.app/Contents/MacOS/x', getVersion: () => version }, URL, shell: { openExternal: u => { c.opened.push(u); return Promise.resolve(); } },
     screen: { getCursorScreenPoint: () => ({}), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 800 } }) },
     macPermissions: { openSettings: () => { c.pages++; } },
@@ -43,8 +43,8 @@ function rig({ version = '1.0.2-beta.8', native = { permission: () => 'not-grant
     mediaKeys: { pasteReadiness: () => ({ ok: true }), pasteShortcut: () => { c.oldKeys++; return true; } },
     lucidDictation: { dictating: false, isDictating() { return this.dictating; } }, lucidHandsfree: null,
   });
-  const fns = ['lucidtypeGrid', 'lucidtypeSettings', 'lucidMode', 'mergeLiveLucidOptions', 'setLucidOption', 'pasteAtCursor', 'lucidPasteMethod', 'setLucidPasteMethod', 'setupMacPaste', 'lucidBusy', 'allowedExternalUrl', 'openExternalUrl', 'offerPasteSetup', 'onLucidMessageAction'];
-  vm.runInContext('let macPaste = null, pasteSetup = null, lucidPasteDraft = null, pasteOfferPending = false;\n' + fns.map(lift).join('\n') + '\nsetupMacPaste();', ctx);
+  const fns = ['lucidtypeGrid', 'lucidtypeSettings', 'lucidMode', 'mergeLiveLucidOptions', 'setLucidOption', 'pasteAtCursor', 'lucidPasteMethod', 'setLucidPasteMethod', 'keepLivePasteMethod', 'setupMacPaste', 'lucidBusy', 'allowedExternalUrl', 'openExternalUrl', 'offerPasteSetup', 'onLucidMessageAction'];
+  vm.runInContext('let macPaste = null, pasteSetup = null, pasteOfferPending = false;\n' + fns.map(lift).join('\n') + '\nsetupMacPaste();', ctx);
   let cb, stopped;
   ctx.lucidHandsfree = createHandsfree({
     settings: () => ({ mode: ctx.lucidMode(), finish: 'cleanup', style: 'professional' }), endpoints: () => ({ sttHost: 'h', sttPort: 1 }),
@@ -62,7 +62,7 @@ function rig({ version = '1.0.2-beta.8', native = { permission: () => 'not-grant
 }
 
 test('switching the mode mid-dictation opens nothing until the dictation is over', async () => {
-  const r = rig({ grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw', pasteMethod: '' } }], native: { permission: () => r.perm || 'not-granted' } });
+  const r = rig({ grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }], native: { permission: () => r.perm || 'not-granted' } });
   r.hf.toggle();
   r.ctx.setLucidOption('dictationMode', 'polished');
   assert.equal(r.c.windows.length, 0, 'recording: not now');
@@ -99,7 +99,7 @@ test('a page dictation holds it back too', () => {
   r.close();
 });
 
-test('a paste the Mac blocks: it opens only after the paste is over, and the bar\'s button reaches it', async () => {
+test('a paste the Mac blocks: it opens, and the bar\'s button reaches it', async () => {
   const r = rig({ grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }] });
   r.hf.toggle(); r.say('hi');
   assert.equal(r.open(), 0);
@@ -111,9 +111,29 @@ test('a paste the Mac blocks: it opens only after the paste is over, and the bar
   r.close();
 });
 
+test('a mode switch while a message shows waits for it to close', async () => {
+  const r = rig({ settings: { handsfreePaste: 'clipboard' }, grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }] });
+  r.hf.toggle(); r.say('hi');
+  await r.stop();
+  r.ctx.setLucidPasteMethod('');
+  r.ctx.setLucidOption('dictationMode', 'polished');
+  assert.deepEqual([r.hf.phase(), r.open()], ['message', 0]);
+  r.c.closeMessage();
+  assert.deepEqual([r.hf.phase(), r.open()], ['idle', 1]);
+});
+
+test('the add-on can\'t answer: the bar blames us, and its button never sends anyone to System Settings', async () => {
+  const r = rig({ native: { permission: () => { throw new Error('boom'); } }, grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }] });
+  r.hf.toggle(); r.say('hi');
+  await r.stop();
+  assert.deepEqual([r.c.bar.message, r.c.bar.messageAction.label, r.c.keys, r.open()], [LTM.TEXT.pasteCheckFailed, 'Fix pasting…', 0, 0]);
+  r.hf.onBarAction({ type: 'message-action' });
+  assert.deepEqual([r.open(), r.c.pages], [1, 0]);
+});
+
 test('no add-on: the old keystroke is never used, and "Clipboard only" is still obeyed', async () => {
   for (const [method, message] of [['', LTM.TEXT.pasteNoAddon], ['clipboard', LTM.TEXT.clipboardReady]]) {
-    const r = rig({ native: null, grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw', pasteMethod: method } }] });
+    const r = rig({ native: null, settings: { handsfreePaste: method }, grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }] });
     r.hf.toggle(); r.say('hi');
     await r.stop();
     assert.deepEqual([r.c.clip, r.c.oldKeys, r.c.bar.message], [['hi'], 0, message]);
@@ -121,21 +141,48 @@ test('no add-on: the old keystroke is never used, and "Clipboard only" is still 
   }
 });
 
-test('a LucidType page that isn\'t saved yet: the choice holds, and the first save keeps it', () => {
+test('the choice is the app\'s, not a page\'s: no page needed, and discarding or replacing pages never touches it', () => {
   const r = rig({ grids: [] });
   assert.equal(r.ctx.lucidPasteMethod(), '');
-  r.ctx.setLucidPasteMethod('clipboard');
-  assert.equal(r.ctx.lucidPasteMethod(), 'clipboard', 'the window shows what was clicked');
-  const saved = { grids: [{ kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }] };
-  r.ctx.mergeLiveLucidOptions(r.ctx.config, saved);
-  r.ctx.config = saved;
+  assert.equal(r.ctx.setLucidPasteMethod('clipboard'), true);
+  assert.deepEqual([r.ctx.lucidPasteMethod(), r.c.saves], ['clipboard', 1], 'saved right away');
+  // First LucidType page, then that page replaced by another: nothing lands on either.
+  for (const id of ['a', 'b']) {
+    const saved = { settings: { handsfreePaste: 'clipboard' }, grids: [{ id, kind: 'app', app: 'lucidtype', options: { dictationMode: 'raw' } }] };
+    r.ctx.keepLivePasteMethod(r.ctx.config, saved);
+    r.ctx.mergeLiveLucidOptions(r.ctx.config, saved);
+    r.ctx.config = saved;
+    assert.equal(r.ctx.lucidPasteMethod(), 'clipboard');
+    assert.deepEqual(saved.grids[0].options, { dictationMode: 'raw' });
+  }
+});
+
+test('an editor Save with older settings never undoes the choice', () => {
+  for (const [stale, choice] of [[undefined, 'clipboard'], ['clipboard', '']]) {
+    const r = rig();
+    r.ctx.setLucidPasteMethod(choice);
+    const fromEditor = { settings: stale === undefined ? {} : { handsfreePaste: stale }, grids: [] };
+    r.ctx.keepLivePasteMethod(r.ctx.config, fromEditor);
+    assert.equal(fromEditor.settings.handsfreePaste, choice);
+  }
+  const untouched = { settings: {}, grids: [] };
+  const r = rig();
+  r.ctx.keepLivePasteMethod(r.ctx.config, untouched);
+  assert.deepEqual(untouched.settings, {}, 'never chosen: nothing is written');
+});
+
+test('a choice that can\'t be saved is not kept', () => {
+  const r = rig({ settings: { handsfreePaste: 'clipboard' } });
+  r.c.saveFails = true;
+  assert.equal(r.ctx.setLucidPasteMethod(''), false);
   assert.equal(r.ctx.lucidPasteMethod(), 'clipboard');
-  assert.equal(saved.grids[0].options.pasteMethod, 'clipboard');
-  // Later, with the page saved: the live choice still wins over the editor's older copy.
-  r.ctx.setLucidPasteMethod('');
-  const again = { grids: [{ kind: 'app', app: 'lucidtype', options: { pasteMethod: 'clipboard' } }] };
-  r.ctx.mergeLiveLucidOptions(r.ctx.config, again);
-  assert.equal(again.grids[0].options.pasteMethod, '');
+});
+
+test('the editor\'s Save runs both merges, before it takes over the new settings', () => {
+  const save = SRC.slice(SRC.indexOf("ipcMain.handle('saveConfigFromEditor'"));
+  const at = t => { const i = save.indexOf(t); assert.ok(i > 0, t); return i; };
+  assert.ok(at('keepLivePasteMethod(previousConfig, newCfg)') < at('config = newCfg;'));
+  assert.ok(at('mergeLiveLucidOptions(previousConfig, newCfg)') < at('config = newCfg;'));
 });
 
 test('Download opens this version\'s own page, never "latest" (the older stable one for a beta user)', () => {

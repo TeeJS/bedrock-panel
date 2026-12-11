@@ -50,6 +50,15 @@ test('the setup opens by itself at most once a minute', async () => {
   assert.equal(c.opened, 2);
 });
 
+test('the add-on fails to answer: our fault, never reported as macOS saying no', async () => {
+  const load = () => ({ permission: () => { throw new Error('boom'); }, frontmost: () => '42\ncom.apple.mail\nMail', pasteCmdV: () => { throw new Error('must not be reached'); } });
+  const { m, c } = rig({ load });
+  assert.equal(m.permission(), 'error');
+  assert.deepEqual(await m.paste('x'), { ok: false, reason: 'check-failed' });
+  assert.deepEqual([c.wrote, c.opened], [['x'], 0]);
+  assert.deepEqual(await rig({ load, clipboardOnly: true }).m.paste('x'), { ok: true, clipboardOnly: true });
+});
+
 test('chosen apps: a listed app pastes; another one is tried, named, and does not open anything', async () => {
   const listed = rig({ perm: 'chosen-apps', listed: ['com.apple.mail'] });
   assert.deepEqual(await listed.m.paste('x'), { ok: true });

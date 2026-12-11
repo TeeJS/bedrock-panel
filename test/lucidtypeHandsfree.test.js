@@ -246,7 +246,7 @@ test('main.js pasteAtCursor + controller: X in the 30 ms gap sends no keystroke'
 });
 
 test('our own bar messages fit the bar whole; a long AI reason is shortened, not the sentence', () => {
-  for (const k of ['customNeedsPrompt', 'sttStopped', 'noStt', 'clipboardReady', 'pasteNoAddon', 'pasteNoAccessibility', 'pasteNoUinput', 'pasteFailed', 'working']) {
+  for (const k of ['customNeedsPrompt', 'sttStopped', 'noStt', 'clipboardReady', 'pasteNoAddon', 'pasteCheckFailed', 'pasteNoAccessibility', 'pasteNoUinput', 'pasteFailed', 'working']) {
     assert.ok(M.TEXT[k].length <= M.LIMITS.MSG_MAX, k + ' is ' + M.TEXT[k].length + ' characters');
     assert.strictEqual(M.cut(M.TEXT[k]), M.TEXT[k]);
   }
@@ -258,11 +258,11 @@ test('our own bar messages fit the bar whole; a long AI reason is shortened, not
 });
 
 test('the Mac\'s paste messages: a button that opens the setup, and no page to go and find', async () => {
-  for (const [paste, text] of [[{ ok: false, reason: 'accessibility' }, M.TEXT.pasteNoAccessibility], [{ ok: false, reason: 'not-listed', app: 'Mail' }, M.TEXT.pasteNotListed('Mail')], [{ ok: false, reason: 'no-addon' }, M.TEXT.pasteNoAddon]]) {
+  for (const [paste, text, action = M.ACTIONS.pasteSetup] of [[{ ok: false, reason: 'accessibility' }, M.TEXT.pasteNoAccessibility], [{ ok: false, reason: 'not-listed', app: 'Mail' }, M.TEXT.pasteNotListed('Mail')], [{ ok: false, reason: 'no-addon' }, M.TEXT.pasteNoAddon, M.ACTIONS.pasteFix], [{ ok: false, reason: 'check-failed' }, M.TEXT.pasteCheckFailed, M.ACTIONS.pasteFix]]) {
     const r = rig({ paste });
     r.hf.toggle(); r.cb().onText('x'); r.hf.toggle(); await r.finishStop();
     assert.strictEqual(r.last().message, text);
-    assert.deepStrictEqual(r.last().messageAction, M.ACTIONS.pasteSetup);
+    assert.deepStrictEqual(r.last().messageAction, action);
     assert.strictEqual(r.timers[r.timers.length - 1].ms, M.LIMITS.ACTION_MS, 'long enough to reach for the button');
     r.hf.onBarAction({ type: 'message-action' });
     assert.deepStrictEqual(r.calls.actions, [['paste-setup', 'idle']], 'the bar closes first');

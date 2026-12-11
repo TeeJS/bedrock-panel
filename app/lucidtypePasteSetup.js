@@ -12,6 +12,7 @@
 const path = require('path');
 
 const PASTE_FOR_ME = '', CLIPBOARD_ONLY = 'clipboard';
+const SCOPE = 'Applies to all your hands-free dictation. Saved right away.';   // the editor's Pasting line says the same
 const validMethod = v => (v === CLIPBOARD_ONLY ? CLIPBOARD_ONLY : PASTE_FOR_ME);
 
 // Where the app is, the way Finder names it, for macOS's "+" file picker.
@@ -22,9 +23,9 @@ function appLocation(appPath, home) {
   return 'the “' + path.posix.basename(dir) + '” folder';
 }
 
-// permission: 'granted' | 'chosen-apps' | 'not-granted' | 'unavailable'. canPrompt: before macOS 27.3.
+// permission: 'granted' | 'chosen-apps' | 'not-granted' | 'unavailable' | 'error'. canPrompt: before macOS 27.3.
 // busy: a recording or its paste is still running, so nothing here may open another window.
-function view({ method, permission, canPrompt, location, busy }) {
+function view({ method, permission, canPrompt, location, busy, saveFailed }) {
   const clipboard = validMethod(method) === CLIPBOARD_ONLY;
   const v = {
     method: validMethod(method),
@@ -33,6 +34,7 @@ function view({ method, permission, canPrompt, location, busy }) {
       { value: CLIPBOARD_ONLY, label: 'Clipboard only (press ⌘V yourself)', note: 'No permission needed. Your text goes on the clipboard, and you press ⌘V.' },
     ],
     steps: [], status: '', ok: false, buttons: [], busy: !!busy,
+    scope: SCOPE, error: saveFailed ? 'Couldn’t save that choice, so nothing changed. Try again.' : '',
   };
   if (clipboard) { v.ok = true; return v; }
   if (permission === 'granted') { v.ok = true; v.status = '✓ Allowed. Bedrock Panel can paste into any app.'; return v; }
@@ -47,6 +49,10 @@ function view({ method, permission, canPrompt, location, busy }) {
     v.status = 'This copy of Bedrock Panel can’t paste: part of it is missing.';
     v.steps = ['Download Bedrock Panel and install it again, or choose “Clipboard only” above.'];
     v.buttons = [{ id: 'download', label: 'Download Bedrock Panel…', primary: true }];
+    return v;
+  }
+  if (permission === 'error') {
+    v.status = 'Bedrock Panel couldn’t check whether it may paste. “Clipboard only” works without that.';
     return v;
   }
   v.status = 'Not allowed yet. This updates on its own once you allow it.';
@@ -69,8 +75,8 @@ const POLL_MS = 1000;   // the live status, only while the window is open
 
 function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMethod, openPage, openDownload, busy, location, dark, log }) {
   const say = log || (() => {});
-  let win = null, timer = null;
-  const state = () => Object.assign(view({ method: getMethod(), permission: macPaste.permission(), canPrompt: macPaste.canPrompt(), location: location(), busy: !!(busy && busy()) }), { dark: !!(dark && dark()) });
+  let win = null, timer = null, saveFailed = false;
+  const state = () => Object.assign(view({ method: getMethod(), permission: macPaste.permission(), canPrompt: macPaste.canPrompt(), location: location(), busy: !!(busy && busy()), saveFailed }), { dark: !!(dark && dark()) });
   function push() { if (win && !win.isDestroyed()) { try { win.webContents.send('paste-setup-state', state()); } catch (e) {} } }
   // macOS's page. Before 27.3 Apple's own permission box comes first; it also lists the app there.
   function goToPage() {
@@ -80,7 +86,7 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
   }
   function onMessage(channel, data) {
     if (channel === 'paste-setup-ready') return push();
-    if (channel === 'paste-setup-method') { setMethod(validMethod(data)); return push(); }
+    if (channel === 'paste-setup-method') { saveFailed = !setMethod(validMethod(data)); return push(); }
     if (channel === 'paste-setup-button') {
       if (busy && busy()) return push();   // another window in front now would catch the paste
       return data === 'download' ? openDownload() : goToPage();   // the rest all lead to the one macOS page
@@ -90,9 +96,10 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
   // takeThere: also open macOS's page (a blocked paste, the bar's button). The window floats, so its
   // steps stay readable beside System Settings.
   function open(takeThere) {
+    saveFailed = false;
     if (win && !win.isDestroyed()) { win.show(); push(); }
     else {
-      const width = 460, height = 560;
+      const width = 460, height = 620;
       const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
       win = new BrowserWindow({
         width, height, x: wa.x + wa.width - width - 24, y: wa.y + 24, title: 'Pasting',
@@ -119,4 +126,4 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
   return { open, openIfNeeded, isWindow: w => !!w && w === win };
 }
 
-module.exports = { createPasteSetup, view, appLocation, validMethod, PASTE_FOR_ME, CLIPBOARD_ONLY };
+module.exports = { createPasteSetup, view, appLocation, validMethod, PASTE_FOR_ME, CLIPBOARD_ONLY, SCOPE };

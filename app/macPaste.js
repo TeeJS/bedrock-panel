@@ -12,6 +12,7 @@
  *   reason 'not-listed'       27.3+ "choose apps" and this app isn't chosen: Cmd+V was still tried, since
  *                             macOS's per-app answer may be wrong and a blocked keystroke is just dropped
  *   reason 'no-addon'         this copy of the app has no working add-on: nothing was pressed
+ *   reason 'check-failed'     the add-on couldn't say what macOS allows: our fault, so never blamed on macOS
  *   reason 'cancelled' / 'error'
  * The text always goes on the clipboard first and stays there. Nothing ever retries by itself.
  */
@@ -51,7 +52,7 @@ function createMacPaste(options) {
   }
 
   const supported = () => !!native();
-  const permission = () => (supported() ? call('permission', 'not-granted') : 'unavailable');
+  const permission = () => (supported() ? call('permission', 'error') : 'unavailable');
   const canPrompt = () => call('canPrompt', true);
   const canControl = bundle => call('canControl', false, String(bundle || ''));
   const request = () => { call('request'); };
@@ -83,7 +84,8 @@ function createMacPaste(options) {
     // Our own window: no permission needed, and macOS 27.3 would drop our own Cmd+V there.
     if (front.pid === selfPid) return pasteIntoSelf() ? { ok: true } : { ok: false, reason: 'error' };
     const perm = permission();
-    if (perm === 'not-granted') return blocked();
+    if (perm === 'error') return { ok: false, reason: 'check-failed' };
+    if (perm !== 'granted' && perm !== 'chosen-apps') return blocked();
     const listed = perm === 'granted' || canControl(front.bundleId);
     if (!call('pasteCmdV', false)) return { ok: false, reason: 'error' };
     if (listed) return { ok: true };

@@ -2519,12 +2519,11 @@ function mergeLiveLucidOptions(prevCfg, newCfg) {
   delete newCfg.lucidModeTouched;
   const find = c => ((c && c.grids) || []).find(x => x && x.kind === 'app' && x.app === 'lucidtype');
   const was = find(prevCfg), now = find(newCfg);
-  if (!was && now && lucidPasteDraft !== null) now.options = Object.assign({}, now.options, { [LTM.KEYS.pasteMethod]: lucidPasteDraft });   // a brand-new page's first save
   if (!was || !now) return;
   const wo = was.options || {};
   if (!now.options) now.options = {};
-  // Neither of these is edited in the editor, so the live one always wins.
-  for (const k of [LTM.KEYS.barPos, LTM.KEYS.pasteMethod]) if (k in wo) now.options[k] = wo[k];
+  // Never edited in the editor, so the live one always wins.
+  if (LTM.KEYS.barPos in wo) now.options[LTM.KEYS.barPos] = wo[LTM.KEYS.barPos];
   if (!touched && LTM.KEYS.mode in wo) now.options[LTM.KEYS.mode] = wo[LTM.KEYS.mode];
 }
 function lucidMode() { return LTM.validMode(lucidtypeSettings().dictationMode); }
@@ -2559,7 +2558,14 @@ function onDictationHotkey() {
 // isCurrent (optional) is checked right before the keystroke: hands-free's X can land in the 30 ms gap.
 function pasteAtCursor(text, isCurrent) {
   // The Mac's own rules and setup (macPaste.js), always: the keys below know nothing of "Clipboard only".
-  if (process.platform === 'darwin') { setupMacPaste(); return macPaste.paste(text, isCurrent); }
+  if (process.platform === 'darwin') {
+    setupMacPaste();
+    return macPaste.paste(text, isCurrent).then(r => {
+      // It has led to the setup already, so a setup offer still waiting must not pop up after it.
+      if (['accessibility', 'no-addon', 'check-failed'].includes(r.reason)) pasteOfferPending = false;
+      return r;
+    });
+  }
   const ready = (mediaKeys && typeof mediaKeys.pasteReadiness === 'function') ? mediaKeys.pasteReadiness() : { ok: true };
   return clipboardWrite(text).then(() => {
     if (!ready || !ready.ok) return { ok: false, reason: (ready && ready.reason) || 'unavailable' };
@@ -2574,11 +2580,22 @@ function pasteAtCursor(text, isCurrent) {
 // The Mac's pasting, the same as LucidType's: macPaste.js (the rules) + lucidtypePasteSetup.js (the window
 // that takes the user to the permission). Both null off the Mac.
 let macPaste = null, pasteSetup = null;
-// The choice made while the LucidType page is still an unsaved draft in the editor: there is no page to
-// keep it on yet, so it waits here and the editor's first save puts it there (mergeLiveLucidOptions).
-let lucidPasteDraft = null;
-function lucidPasteMethod() { return require('./lucidtypePasteSetup').validMethod(lucidtypeGrid() ? lucidtypeSettings()[LTM.KEYS.pasteMethod] : lucidPasteDraft); }
-function setLucidPasteMethod(v) { lucidPasteDraft = setLucidOption(LTM.KEYS.pasteMethod, v) ? null : v; }
+// "Paste for me" ('') or "Clipboard only" ('clipboard'): one choice for the whole app, not a page's option.
+// Only the Pasting window changes it, saved right away; false = it couldn't be saved, so it didn't change.
+function lucidPasteMethod() { return require('./lucidtypePasteSetup').validMethod((config.settings || {}).handsfreePaste); }
+function setLucidPasteMethod(v) {
+  if (!config.settings) config.settings = {};
+  const previous = config.settings.handsfreePaste;
+  config.settings.handsfreePaste = v;
+  if (saveConfig()) return true;
+  config.settings.handsfreePaste = previous;
+  return false;
+}
+// An editor Save carries the editor's copy of the settings, which may predate the choice above.
+function keepLivePasteMethod(prevCfg, newCfg) {
+  const live = (prevCfg.settings || {}).handsfreePaste;
+  if (live === undefined) delete newCfg.settings.handsfreePaste; else newCfg.settings.handsfreePaste = live;
+}
 function setupMacPaste() {
   if (process.platform !== 'darwin' || macPaste) return;
   const { createPasteSetup, appLocation, CLIPBOARD_ONLY } = require('./lucidtypePasteSetup');
@@ -2612,7 +2629,7 @@ let pasteOfferPending = false;
 function offerPasteSetup(was, now) {
   if (!pasteSetup) return;
   if (now !== was) pasteOfferPending = LTM.isHandsfree(now);
-  if (!pasteOfferPending || lucidBusy()) return;
+  if (!pasteOfferPending || lucidBusy() || (lucidHandsfree && lucidHandsfree.isActive())) return;   // not over the bar's message either
   pasteOfferPending = false;
   pasteSetup.openIfNeeded();
 }
@@ -5441,6 +5458,7 @@ app.whenReady().then(async () => {
     if (previousDiscordApplicationId !== discordApplicationId(newCfg.settings.discord)
       && newCfg.settings.oauth && newCfg.settings.oauth.tokens) delete newCfg.settings.oauth.tokens.discord;
     newCfg.settings.obs = normalizeObsSettings(newCfg.settings.obs);
+    keepLivePasteMethod(previousConfig, newCfg);
     mergeLiveLucidOptions(previousConfig, newCfg);   // keep a tray mode change / bar drag made while the editor was open (#26)
     const lucidModeWas = lucidMode();
     config = newCfg;
@@ -5450,7 +5468,6 @@ app.whenReady().then(async () => {
     const saved = saveConfig();
     editorSaveInFlight = false;
     if (!saved) { config = previousConfig; return { ok: false, error: 'secure persistence failed' }; }
-    if (lucidtypeGrid()) lucidPasteDraft = null;                 // saved with the page now
     offerPasteSetup(lucidModeWas, lucidMode());
     if (githubClientChanged) { oauthHandler.clearRefresh('github'); oauthHandler.cancelDeviceFlow('github'); }
     if (githubClientChanged || githubSettingsChanged) { try { sysserver.clearGitHubCapability(); } catch (error) {} }

@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('events');
-const { createPasteSetup, view, appLocation } = require('../app/lucidtypePasteSetup');
+const { createPasteSetup, view, appLocation, SCOPE } = require('../app/lucidtypePasteSetup');
 
 const base = { method: '', permission: 'not-granted', canPrompt: false, location: 'the Applications folder' };
 
@@ -22,13 +22,16 @@ test('view: each state shows what is needed and no more', () => {
   assert.deepEqual([all.ok, all.steps, all.buttons], [true, [], []]);
   const broken = view({ ...base, permission: 'unavailable' });
   assert.deepEqual([broken.ok, broken.buttons[0].id], [false, 'download']);
+  const failed = view({ ...base, permission: 'error' });
+  assert.deepEqual([failed.ok, failed.steps, failed.buttons], [false, [], []], 'no steps for a permission nobody asked macOS about');
+  assert.doesNotMatch(failed.status, /allow/i);
   const clip = view({ ...base, method: 'clipboard' });
   assert.deepEqual([clip.ok, clip.status, clip.steps, clip.buttons], [true, '', [], []]);
   assert.equal(view({ ...base, method: 'nonsense' }).method, '');
 });
 
 test('view: it never tells the user to go looking (T.J. #1264)', () => {
-  for (const permission of ['not-granted', 'chosen-apps', 'granted', 'unavailable']) for (const canPrompt of [true, false]) {
+  for (const permission of ['not-granted', 'chosen-apps', 'granted', 'unavailable', 'error']) for (const canPrompt of [true, false]) {
     const v = view({ ...base, permission, canPrompt });
     if (v.steps.length) assert.ok(v.buttons.length, 'steps always come with the button that opens the page');
     assert.doesNotMatch(JSON.stringify(v), /→|Privacy & Security/);
@@ -40,6 +43,10 @@ test('appLocation names the folder the way Finder does', () => {
   assert.equal(appLocation('/Users/x/Applications/Bedrock Panel.app', '/Users/x'), 'the Applications folder inside your home folder');
   assert.equal(appLocation('/Users/x/Portable Apps/bedrock-panel/Bedrock Panel.app', '/Users/x'), 'the “bedrock-panel” folder');
 });
+
+// An open window polls; a failed test must not leave one behind and hang the run.
+const opened = [];
+test.afterEach(() => { for (const close of opened.splice(0)) close(); });
 
 function rig(o = {}) {
   const c = { pages: 0, asked: 0, windows: [], method: o.method || '', sent: [] };
@@ -53,13 +60,14 @@ function rig(o = {}) {
   const s = createPasteSetup({ BrowserWindow: Win,
     screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 800 } }) },
     macPaste: { permission: () => o.permission || 'not-granted', canPrompt: () => !!o.canPrompt, request: () => { c.asked++; } },
-    getMethod: () => c.method, setMethod: v => { c.method = v; }, openPage: () => { c.pages++; }, openDownload: () => { c.downloads = (c.downloads || 0) + 1; }, busy: () => !!o.busy, location: () => 'x' });
+    getMethod: () => c.method, setMethod: v => { if (o.saveFails) return false; c.method = v; return true; }, openPage: () => { c.pages++; }, openDownload: () => { c.downloads = (c.downloads || 0) + 1; }, busy: () => !!o.busy, location: () => 'x' });
   c.say = (ch, d) => c.windows[0].webContents.emit('ipc-message', {}, ch, d);
   c.close = () => c.windows.forEach(w => { if (!w.dead) w.close(); });
+  opened.push(c.close);
   return { s, c };
 }
 
-test('a blocked paste: the window opens AND macOS\'s page opens beside it; the window floats', () => {
+test('the bar\'s button: the window opens AND macOS\'s page opens beside it; the window floats', () => {
   const { s, c } = rig();
   s.open(true);
   assert.equal(c.pages, 1);
@@ -72,7 +80,7 @@ test('a blocked paste: the window opens AND macOS\'s page opens beside it; the w
 });
 
 test('the page is not opened when there is nothing to do there', () => {
-  for (const o of [{ permission: 'granted' }, { permission: 'unavailable' }, { method: 'clipboard' }]) {
+  for (const o of [{ permission: 'granted' }, { permission: 'unavailable' }, { permission: 'error' }, { method: 'clipboard' }]) {
     const { s, c } = rig(o);
     s.open(true);
     assert.equal(c.pages, 0);
@@ -88,7 +96,7 @@ test('before macOS 27.3 the app asks macOS too', () => {
 });
 
 test('switching on hands-free opens it only when something is missing', () => {
-  for (const [o, want] of [[{}, true], [{ permission: 'unavailable' }, true], [{ permission: 'granted' }, false], [{ permission: 'chosen-apps' }, false], [{ method: 'clipboard' }, false]]) {
+  for (const [o, want] of [[{}, true], [{ permission: 'unavailable' }, true], [{ permission: 'error' }, false], [{ permission: 'granted' }, false], [{ permission: 'chosen-apps' }, false], [{ method: 'clipboard' }, false]]) {
     const { s, c } = rig(o);
     assert.equal(s.openIfNeeded(), want);
     assert.equal(c.windows.length, want ? 1 : 0);
@@ -125,4 +133,24 @@ test('while something is being dictated the window\'s buttons lead nowhere', () 
   c.say('paste-setup-button', 'download');
   assert.deepEqual([c.pages, c.downloads], [1, 1]);
   c.close();
+});
+
+test('a choice that could not be saved: the old one stays, and the window says so until one is saved', () => {
+  const o = { saveFails: true };
+  const { s, c } = rig(o);
+  const last = () => c.sent[c.sent.length - 1];
+  s.open(false);
+  c.say('paste-setup-method', 'clipboard');
+  assert.equal(last().method, '');
+  assert.match(last().error, /Couldn’t save/);
+  o.saveFails = false;
+  c.say('paste-setup-method', 'clipboard');
+  assert.deepEqual([last().method, last().error], ['clipboard', '']);
+  c.close();
+});
+
+test('the window and the editor\'s Pasting line say the same thing about what the choice covers', () => {
+  const editor = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'config.js'), 'utf8');
+  assert.equal(view(base).scope, SCOPE);
+  assert.ok(editor.includes('>' + SCOPE + '<'));
 });

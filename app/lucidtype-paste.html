@@ -25,13 +25,17 @@
   button { font:inherit; padding:6px 14px; border-radius:7px; border:1px solid var(--line); background:transparent; color:var(--fg); }
   button:disabled { opacity:.5; }
   .act { display:flex; align-items:center; gap:12px; margin:0 0 12px; }
-  #busy { color:var(--warn); }
+  #busy, #error { color:var(--warn); }
+  #error { margin:0 0 6px; }
+  #scope { margin:0 0 10px; }
   button.primary { background:var(--acc); border-color:var(--acc); color:var(--acc-fg); font-weight:600; }
 </style>
 </head>
 <body>
 <h1>How should Bedrock Panel hand you the text?</h1>
 <div id="choices"></div>
+<div id="error" role="alert"></div>
+<div id="scope" class="note"></div>
 <div id="need">
   <div id="status" role="status"></div>
   <ol id="steps"></ol>

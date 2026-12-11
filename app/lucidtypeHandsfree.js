@@ -15,7 +15,7 @@
 //   endpoints()   -> { sttHost, sttPort }
 //   capture       -> lucidDictation: startSession(cb) -> bool, stopSession() -> Promise, cancelSession()
 //   transform({ kind, mode, text }) -> Promise<string>      (the page's cleanup/rewrite AI call)
-//   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly }>  (reason: 'accessibility'|'not-listed'|'no-addon'|'uinput'|'unavailable'|'error';
+//   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly }>  (reason: 'accessibility'|'not-listed'|'no-addon'|'check-failed'|'uinput'|'unavailable'|'error';
 //                    app: the app's name, for 'not-listed'; clipboardOnly: ok, but the user presses Cmd+V themselves)
 //   bar           -> { show(state), setState(state), setLevel(v), hide() }
 //   look()        -> { accent, dark }                         (theme for the outline)
@@ -146,7 +146,8 @@ function createHandsfree(deps) {
       // look for a setting themselves (T.J. #1264).
       if (reason === 'accessibility') return showThenClose(M.TEXT.pasteNoAccessibility, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteSetup);
       if (reason === 'not-listed') return showThenClose(M.TEXT.pasteNotListed(pr.app), M.LIMITS.PASTE_FAIL_MS, 'warn', M.ACTIONS.pasteSetup);
-      if (reason === 'no-addon') return showThenClose(M.TEXT.pasteNoAddon, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteSetup);
+      if (reason === 'no-addon') return showThenClose(M.TEXT.pasteNoAddon, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteFix);
+      if (reason === 'check-failed') return showThenClose(M.TEXT.pasteCheckFailed, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteFix);
       return showThenClose(reason === 'uinput' ? M.TEXT.pasteNoUinput : M.TEXT.pasteFailed, M.LIMITS.PASTE_FAIL_MS);
     }
     if (aiError) return showThenClose(pr.clipboardOnly ? M.TEXT.aiFailedClipboard(aiError) : M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);

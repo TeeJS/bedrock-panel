@@ -2902,7 +2902,8 @@
           <select id="ltHfStyle" style="width:230px">${opts(STYLES, style)}</select></div>
         <p class="hint" id="ltHfHint" style="display:${mode === 'page' ? 'none' : ''}">${esc(TEXT.handsfreeHint)}</p>
         ${IS_MAC ? `<div class="row" id="ltPasteRow" style="display:none"><label style="width:auto">Pasting</label>
-          <span class="stpill off" id="ltPasteStatus"></span><button id="ltPasteSetup" type="button"></button></div>` : ''}`;
+          <span class="stpill off" id="ltPasteStatus"></span><button id="ltPasteSetup" type="button"></button></div>
+          <p class="hint" id="ltPasteHint" style="display:none">Applies to all your hands-free dictation. Saved right away.</p>` : ''}`;
     };
     const lucidTypeBox = `<div style="margin-top:10px">
         <p class="hint">The mic used for dictation is the app-wide default from <b>Settings → General → Audio</b>. To use a different mic for just this page, turn on <b>Override default audio sources</b> under <b>Advanced settings</b> below.</p>
@@ -3268,11 +3269,12 @@
           if (!pasteRow || !pasteRow.isConnected || !configApi.getLucidPaste) return;
           configApi.getLucidPaste().then(p => {
             const on = !!p && document.getElementById('ltDictMode').value !== 'page';
-            pasteRow.style.display = on ? '' : 'none';
+            pasteRow.style.display = document.getElementById('ltPasteHint').style.display = on ? '' : 'none';
             if (!on) return;
             const [cls, text, button] = p.method === 'clipboard' ? ['ok', 'clipboard only', 'Change…']
               : p.permission === 'granted' ? ['ok', 'allowed', 'Change…']
               : p.permission === 'unavailable' ? ['off', 'not working in this copy', 'Fix…']
+              : p.permission === 'error' ? ['off', 'couldn’t check', 'Fix…']
               : p.permission === 'chosen-apps' ? ['ok', 'allowed for the apps you chose', 'Add apps…']
               : ['off', 'not allowed yet', 'Set up pasting…'];
             const st = document.getElementById('ltPasteStatus');

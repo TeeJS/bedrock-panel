@@ -13,7 +13,6 @@ const KEYS = Object.freeze({
   mode: 'dictationMode',        // 'page' | 'raw' | 'polished'
   finish: 'handsfreeFinish',    // 'cleanup' | 'style'   (polished only)
   style: 'handsfreeStyle',      // 'professional' | 'concise' | 'confident' | 'custom'
-  pasteMethod: 'pasteMethod',   // Mac only: '' = paste for me | 'clipboard' = clipboard only
   barPos: 'barPos',             // null | { x, y } fractions of the work area (see BAR below)
 });
 
@@ -40,7 +39,7 @@ const STYLES = Object.freeze([
   { value: 'custom', label: 'Custom' },
 ]);
 
-const DEFAULTS = Object.freeze({ dictationMode: 'page', handsfreeFinish: 'cleanup', handsfreeStyle: 'professional', pasteMethod: '', barPos: null });
+const DEFAULTS = Object.freeze({ dictationMode: 'page', handsfreeFinish: 'cleanup', handsfreeStyle: 'professional', barPos: null });
 
 // User-visible text. Bar messages are cut to MSG_MAX characters; the full error goes to main.log.
 // Our own bar messages must fit MSG_MAX whole (a test checks), so only outside text is ever cut.
@@ -64,10 +63,11 @@ const TEXT = Object.freeze({
   aiFailed: reason => withReason('The AI step failed (', reason, '), so what you said was pasted as is.'),
   sttStopped: 'Speech server stopped responding; the rest wasn\'t transcribed.',
   noStt: 'No speech server is set up. Add it in Settings → TTS/STT.',
-  // Mac pasting (macPaste.js). The first three come with the "Set up pasting…" button below, so
+  // Mac pasting (macPaste.js). The first four come with a button (ACTIONS below), so
   // none of them names a page to look for.
   pasteNoAccessibility: 'The Mac blocked the paste. Your text is on the clipboard: press ⌘V.',
   pasteNoAddon: 'This copy of Bedrock Panel can\'t paste. Your text is on the clipboard: press ⌘V.',
+  pasteCheckFailed: 'Pasting failed in Bedrock Panel. Your text is on the clipboard: press ⌘V.',
   pasteNotListed: app => 'Nothing in ' + shortName(app) + '? Press ⌘V: the Mac may not allow pasting there.',
   aiFailedClipboard: reason => withReason('The AI step failed (', reason, '), so what you said is on the clipboard: press ⌘V.'),
   clipboardReady: 'Your text is on the clipboard. Press ⌘V to paste it.',
@@ -80,6 +80,7 @@ const TEXT = Object.freeze({
 // setting in a message without one of these (T.J. #1264: users never go looking for settings).
 const ACTIONS = Object.freeze({
   pasteSetup: Object.freeze({ id: 'paste-setup', label: 'Set up pasting…' }),
+  pasteFix: Object.freeze({ id: 'paste-setup', label: 'Fix pasting…' }),   // the same window, when the fault is ours
 });
 
 // Timings and sizes, copied as-is from LucidType v0.3.0 (#860 [D] items).
