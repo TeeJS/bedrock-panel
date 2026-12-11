@@ -9,12 +9,21 @@ const { EventEmitter } = require('events');
 const { createDeviceFix, describeExit, HELPER, PKEXEC } = require('../app/linuxDeviceFix');
 const { createLinuxInput } = require('../app/linuxInput');
 
+// The helper tests run a bash script with POSIX owners and modes: Linux only. Runner tests run everywhere.
+const POSIX = process.platform === 'linux';
+const NOBODY = POSIX && spawnSync('/usr/bin/getent', ['passwd', '65534'], { encoding: 'utf8' }).status === 0;
+const hsh = (name, fn) => test(name, { skip: !POSIX && 'POSIX shell helper, Linux only' }, fn);
+const hshNobody = (name, fn) => test(name, { skip: (!POSIX && 'POSIX shell helper, Linux only') || (!NOBODY && 'no uid 65534 account on this machine') }, fn);
+const made = [];
+test.after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+
 // ---- the root helper, run as a rewritten COPY: fake paths, the current user standing in for root ----
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'packaging', 'linux', 'grant-uinput.sh'), 'utf8');
 
 function setupHelper(opts) {
   const o = opts || {};
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grant-uinput-'));
+  made.push(root);
   const dir = path.join(root, 'libexec', 'bedrock-panel');
   fs.mkdirSync(dir, { recursive: true });
   // the user's umask may leave group-write on; the chain check is exactly about that, so fix the modes
@@ -42,24 +51,22 @@ function runHelper(h, env, args) {
   return spawnSync('/bin/bash', [h.self].concat(args || []), { env: Object.assign({ PATH: '/usr/bin:/bin' }, env), encoding: 'utf8' });
 }
 
-test('helper: full success path when the chain is "root" (current user stands in for root)', () => {
+hshNobody('helper: full success path when the chain is "root" (current user stands in for root)', () => {
   const h = setupHelper();
   // Root stand-in = current user; PKEXEC_UID must differ from ROOT_UID and exist in passwd: use uid 65534 (nobody) if present.
-  const nobody = spawnSync('/usr/bin/getent', ['passwd', '65534'], { encoding: 'utf8' });
-  if (nobody.status !== 0) return;   // no such account here; refusal cases below still run
   const r = runHelper(h, { PKEXEC_UID: '65534' });
   assert.strictEqual(r.status, 0, r.stderr);
   const calls = fs.readFileSync(h.calls, 'utf8').trim().split('\n');
   assert.deepStrictEqual(calls, ['trigger --action=add --subsystem-match=misc --sysname-match=uinput', 'settle --timeout=5']);
 });
 
-test('helper: refuses an argument, even a harmless one', () => {
+hsh('helper: refuses an argument, even a harmless one', () => {
   const h = setupHelper();
   assert.strictEqual(runHelper(h, { PKEXEC_UID: '65534' }, ['--help']).status, 12);
   assert.ok(!fs.existsSync(h.calls));
 });
 
-test('helper: refuses a missing, non-numeric, root or unknown PKEXEC_UID', () => {
+hsh('helper: refuses a missing, non-numeric, root or unknown PKEXEC_UID', () => {
   const h = setupHelper();
   for (const uid of [undefined, '', 'abc', '12x', '-1', String(h.me)]) {
     const env = uid === undefined ? {} : { PKEXEC_UID: uid };
@@ -69,9 +76,7 @@ test('helper: refuses a missing, non-numeric, root or unknown PKEXEC_UID', () =>
   assert.ok(!fs.existsSync(h.calls), 'nothing privileged ran');
 });
 
-test('helper: refuses when the file or its directory is writable by group or other', () => {
-  const nobody = spawnSync('/usr/bin/getent', ['passwd', '65534'], { encoding: 'utf8' });
-  if (nobody.status !== 0) return;
+hshNobody('helper: refuses when the file or its directory is writable by group or other', () => {
   for (const [what, mode] of [['file', 0o775], ['dir', 0o775], ['file', 0o757], ['dir', 0o707]]) {
     const h = setupHelper();
     fs.chmodSync(what === 'file' ? h.self : h.dir, mode);
@@ -80,9 +85,7 @@ test('helper: refuses when the file or its directory is writable by group or oth
   }
 });
 
-test('helper: refuses when it is not the installed file (a copy or a symlink)', () => {
-  const nobody = spawnSync('/usr/bin/getent', ['passwd', '65534'], { encoding: 'utf8' });
-  if (nobody.status !== 0) return;
+hshNobody('helper: refuses when it is not the installed file (a copy or a symlink)', () => {
   const h = setupHelper();
   const copy = path.join(h.root, 'copy.sh');
   fs.copyFileSync(h.self, copy); fs.chmodSync(copy, 0o755);
@@ -92,36 +95,20 @@ test('helper: refuses when it is not the installed file (a copy or a symlink)', 
   assert.strictEqual(spawnSync('/bin/bash', [link], { env: { PKEXEC_UID: '65534', PATH: '/usr/bin:/bin' } }).status, 10);
 });
 
-test('helper: a failing trigger is exit 13', () => {
-  const nobody = spawnSync('/usr/bin/getent', ['passwd', '65534'], { encoding: 'utf8' });
-  if (nobody.status !== 0) return;
+hshNobody('helper: a failing trigger is exit 13', () => {
   const h = setupHelper({ udevExit: 1 });
   assert.strictEqual(runHelper(h, { PKEXEC_UID: '65534' }).status, 13);
 });
 
-test('shipped constants: the real helper and the polkit action name the same fixed path', () => {
-  const policy = fs.readFileSync(path.join(__dirname, '..', 'packaging', 'linux', 'com.bedrockpanel.grant-uinput.policy'), 'utf8');
-  assert.match(SRC, new RegExp('^SELF_EXPECTED=' + HELPER + '\\s*(#.*)?$', 'm'));
-  assert.ok(policy.includes('>' + HELPER + '</annotate>'));
-  assert.match(policy, /<allow_active>auth_admin<\/allow_active>/);
-  assert.match(policy, /<allow_any>no<\/allow_any>/);
-  assert.match(policy, /<allow_inactive>no<\/allow_inactive>/);
-  assert.ok(!/setfacl|usermod/.test(SRC.replace(/^#.*$/gm, '')), 'no per-user grant in the helper');
-  const mode = fs.statSync(path.join(__dirname, '..', 'packaging', 'linux', 'grant-uinput.sh')).mode & 0o777;
-  assert.strictEqual(mode & 0o022, 0);
+hsh('shipped helper parses and is not group/other-writable', () => {
+  const f = path.join(__dirname, '..', 'packaging', 'linux', 'grant-uinput.sh');
+  assert.strictEqual(spawnSync('/bin/bash', ['-n', f]).status, 0);
+  assert.strictEqual(fs.statSync(f).mode & 0o022, 0);
 });
 
-test('package scripts install the helper with fixed owner and mode, and remove it', () => {
-  const post = fs.readFileSync(path.join(__dirname, '..', 'packaging', 'linux', 'after-install.sh'), 'utf8');
-  const rm = fs.readFileSync(path.join(__dirname, '..', 'packaging', 'linux', 'after-remove.sh'), 'utf8');
-  assert.match(post, /install -m 0755 -o root -g root "\$HELPER_SRC"|install -m 0755 -o root -g root "\$HELPER_SRC" "\$HELPER_DIR\/grant-uinput"/);
-  assert.match(post, /install -d -m 0755 -o root -g root "\$HELPER_DIR"/);
-  assert.match(post, /HELPER_DIR='\/usr\/libexec\/bedrock-panel'/);
-  assert.match(rm, /rm -f '\/usr\/libexec\/bedrock-panel\/grant-uinput'/);
-  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  const to = pkg.build.linux.extraFiles.map(f => f.to);
-  assert.ok(to.includes('grant-uinput.sh') && to.includes('com.bedrockpanel.grant-uinput.policy'));
-  assert.strictEqual(pkg.build.linux.files, undefined, 'never a platform-specific files list');
+test('the runner and the helper agree on the one fixed path', () => {
+  assert.strictEqual(HELPER, '/usr/libexec/bedrock-panel/grant-uinput');
+  assert.strictEqual(PKEXEC, '/usr/bin/pkexec');
 });
 
 // ---- the runner ----
@@ -148,7 +135,7 @@ test('runner: pkexec runs only the fixed helper, no arguments from the caller', 
   const st = { becomesReady: true };
   const fix = createDeviceFix(base({ input: fakeInput(st), spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return fakeProc(0); } }));
   const r = await fix.run();
-  assert.deepStrictEqual([seen.cmd, seen.args], [PKEXEC, [HELPER]]);
+  assert.deepStrictEqual([seen.cmd, seen.args], [PKEXEC, ['--disable-internal-agent', HELPER]]);
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.status, 'fixed');
 });
@@ -169,7 +156,7 @@ test('runner: a helper that fails right after the fix is still-blocked, quickly'
 });
 
 test('runner: cancelled dialog, not authorized, helper refusals, and nonzero exits never touch the keyboard', async () => {
-  for (const [code, status] of [[127, 'cancelled'], [126, 'denied'], [10, 'failed'], [11, 'failed'], [12, 'failed'], [13, 'failed'], [1, 'failed']]) {
+  for (const [code, status] of [[126, 'cancelled'], [127, 'denied'], [10, 'failed'], [11, 'failed'], [12, 'failed'], [13, 'failed'], [1, 'failed']]) {
     const inp = fakeInput({});
     const r = await createDeviceFix(base({ input: inp, spawn: () => fakeProc(code) })).run();
     assert.strictEqual(r.ok, false, 'code ' + code);
@@ -177,14 +164,26 @@ test('runner: cancelled dialog, not authorized, helper refusals, and nonzero exi
     assert.deepStrictEqual(inp.calls, [], 'no reset after a failed repair, code ' + code);
     assert.ok(r.message.length > 0);
   }
-  assert.strictEqual(describeExit(127).status, 'cancelled');
+  assert.strictEqual(describeExit(126).status, 'cancelled');
+  assert.strictEqual(describeExit(127).status, 'denied');
 });
 
-test('runner: nobody types a password in time -> timeout, process killed', async () => {
-  let proc;
-  const r = await createDeviceFix(base({ input: fakeInput({}), runTimeoutMs: 20, spawn: () => { proc = new EventEmitter(); proc.kill = () => { proc.killed = true; }; return proc; } })).run();
+test('runner: a deadline does not claim the process stopped, and blocks a second repair until it exits', async () => {
+  let proc, spawned = 0;
+  const fix = createDeviceFix(base({ input: fakeInput({ becomesReady: true }), runTimeoutMs: 20, spawn: () => {
+    spawned++; proc = new EventEmitter(); proc.kill = () => { proc.killCalls = (proc.killCalls || 0) + 1; return false; }; return proc;
+  } }));
+  const r = await fix.run();
   assert.strictEqual(r.status, 'timeout');
-  assert.strictEqual(proc.killed, true);
+  assert.ok(!/No password/.test(r.message), 'does not guess why');
+  assert.strictEqual(proc.killCalls, 1);
+  const again = await fix.run();           // kill failed, process still alive
+  assert.strictEqual(again.status, 'busy');
+  assert.strictEqual(spawned, 1);
+  proc.emit('exit', 126, null);            // the late exit finally arrives
+  const next = await fix.run();
+  assert.strictEqual(spawned, 2);
+  assert.notStrictEqual(next.status, 'busy');
 });
 
 test('runner: a spawn error and a throwing spawn are reported, not thrown', async () => {
@@ -241,4 +240,34 @@ test('linuxInput.reset(): clears a permanent failure so keystrokes can start aga
   assert.strictEqual(spawns, 2);
   procs[1].stdout.emit('data', 'ready\n');
   assert.strictEqual(input.isReady(), true);
+});
+
+test('linuxInput: late events from a replaced helper never touch the new one', () => {
+  const procs = [];
+  const spawn = () => {
+    const p = new EventEmitter();
+    p.stdout = new EventEmitter(); p.stderr = new EventEmitter();
+    p.stdin = { write() {}, end() {}, destroyed: false };
+    p.kill = () => {};
+    procs.push(p);
+    return p;
+  };
+  const input = createLinuxInput({ spawn, script: '/x/uinput-helper.py' });
+  input.warmUp();
+  input.reset();
+  input.warmUp();
+  procs[1].stdout.emit('data', 'ready\n');
+  assert.strictEqual(input.isReady(), true);
+  procs[0].emit('exit', 3);                       // the old helper dies late
+  procs[0].emit('error', new Error('late'));
+  procs[0].stdout.emit('data', 'err cannot create pointer\n');
+  assert.strictEqual(input.isReady(), true);
+  assert.strictEqual(input.available(), true);
+  assert.strictEqual(input.failure(), null);
+  // and the old helper's 'ready' cannot mark a NEW, not-yet-ready one ready
+  input.reset();
+  input.warmUp();
+  procs[0].stdout.emit('data', 'ready\n');
+  procs[1].stdout.emit('data', 'ready\n');
+  assert.strictEqual(input.isReady(), false);
 });

@@ -17,12 +17,13 @@ const childProcess = require('child_process');
 const HELPER = '/usr/libexec/bedrock-panel/grant-uinput';
 const PKEXEC = '/usr/bin/pkexec';
 
-// The helper's own exit codes (packaging/linux/grant-uinput.sh) and pkexec's (man pkexec: 126 not
-// authorized, 127 dialog dismissed).
+// Exit codes: the helper's own (packaging/linux/grant-uinput.sh) and pkexec's. Per pkexec(1), 126 means the
+// authentication dialog was dismissed and 127 means not authorized, authentication failed, or an error:
+// https://www.freedesktop.org/software/polkit/docs/latest/pkexec.1.html
 function describeExit(code) {
-  if (code === 127) return { status: 'cancelled', message: 'Cancelled. Typing is still blocked.' };
-  if (code === 126) return { status: 'denied', message: 'That account may not change this. Typing is still blocked.' };
-  if (code === 10 || code === 11 || code === 12) return { status: 'failed', message: 'The fix refused to run because the installed helper looks wrong. Reinstall the Bedrock Panel package.' };
+  if (code === 126) return { status: 'cancelled', message: 'Cancelled. Typing is still blocked.' };
+  if (code === 127) return { status: 'denied', message: 'Not authorized, or the password was not accepted. Typing is still blocked.' };
+  if (code === 10 || code === 11 || code === 12) return { status: 'failed', message: 'The fix did not run: the installed helper failed its own safety check. Typing is still blocked.' };
   if (code === 13) return { status: 'failed', message: 'The system could not re-apply the permission. Typing is still blocked.' };
   return { status: 'failed', message: 'The fix did not finish (code ' + code + '). Typing is still blocked.' };
 }
@@ -41,15 +42,26 @@ function createDeviceFix(options) {
   const pollMs = o.pollMs || 100;
   let inFlight = null;
 
+  // The owned pkexec process. `owned` stays true until that process has really exited, so a deadline never
+  // lets a second repair start next to one that may still be running.
+  let owned = false;
+
   function runPrivileged() {
     return new Promise(resolve => {
-      let done = false, proc = null, timer = null;
-      const finish = r => { if (done) return; done = true; if (timer) clearTimeout(timer); resolve(r); };
-      try { proc = spawn(pkexec, [helper], { stdio: 'ignore' }); }
-      catch (e) { return finish({ code: null, error: String(e && e.message) }); }
-      timer = setTimeout(() => { try { proc.kill(); } catch (e) {} finish({ code: null, timeout: true }); }, runTimeoutMs);
-      proc.on('error', e => finish({ code: null, error: String(e && e.message) }));
-      proc.on('exit', (code, signal) => finish({ code: code === null ? null : code, signal }));
+      let settled = false, proc = null, timer = null;
+      const settle = r => { if (settled) return; settled = true; resolve(r); };
+      const exited = () => { owned = false; if (timer) clearTimeout(timer); };
+      owned = true;
+      try { proc = spawn(pkexec, ['--disable-internal-agent', helper], { stdio: 'ignore' }); }
+      catch (e) { exited(); return settle({ code: null, error: String(e && e.message) }); }
+      timer = setTimeout(() => {
+        let killed = false;
+        try { killed = proc.kill() !== false; } catch (e) {}
+        log('fix typing access: no result by the deadline; asked the process to stop (' + (killed ? 'signal sent' : 'signal failed') + ')');
+        settle({ code: null, timeout: true, signalled: killed });
+      }, runTimeoutMs);
+      proc.on('error', e => { exited(); settle({ code: null, error: String(e && e.message) }); });
+      proc.on('exit', (code, signal) => { exited(); settle({ code: code === null ? null : code, signal }); });
     });
   }
 
@@ -65,13 +77,14 @@ function createDeviceFix(options) {
   }
 
   async function doRun() {
+    if (owned) return { ok: false, status: 'busy', message: 'An earlier repair attempt has not finished yet.' };
     if (!exists(helper) || !exists(pkexec)) {
       log('fix typing access: helper or pkexec is not installed');
-      return { ok: false, status: 'unavailable', message: 'This install cannot fix typing access from the app. Install the Bedrock Panel .deb package.' };
+      return { ok: false, status: 'unavailable', message: 'This install has no typing-access fix.' };
     }
     log('fix typing access: asking for authorization');
     const r = await runPrivileged();
-    if (r.timeout) return { ok: false, status: 'timeout', message: 'No password was entered in time. Typing is still blocked.' };
+    if (r.timeout) return { ok: false, status: 'timeout', message: 'The fix did not finish in time, so its result is unknown. Typing may still be blocked.' };
     if (r.error) return { ok: false, status: 'failed', message: 'Could not start the fix: ' + r.error };
     if (r.code !== 0) {
       const d = describeExit(r.code);
@@ -81,10 +94,10 @@ function createDeviceFix(options) {
     const ready = await waitKeyboard();
     if (!ready) {
       log('fix typing access: helper ran but the virtual keyboard is still unavailable (' + (input.failure() || 'timeout') + ')');
-      return { ok: false, status: 'still-blocked', message: 'The permission was re-applied but typing still does not work. Log out and back in, then try again.' };
+      return { ok: false, status: 'still-blocked', message: 'The permission step finished but the virtual keyboard is still not available.' };
     }
     log('fix typing access: virtual keyboard ready');
-    return { ok: true, status: 'fixed', message: 'Typing access is fixed. The next paste will work.' };
+    return { ok: true, status: 'fixed', message: 'The virtual keyboard is available again.' };
   }
 
   return {
