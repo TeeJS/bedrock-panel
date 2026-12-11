@@ -90,13 +90,6 @@ function mainRig(access, o = {}) {
   return { api: ctx.api, out };
 }
 
-test('main: runStep sends macOS paste/key/text to the gated path and returns its result', () => {
-  const rs = MAIN.slice(MAIN.indexOf('async function runStep('), MAIN.indexOf("case 'delay'"));
-  assert.match(rs, /case 'paste_text': if \(process\.platform === 'darwin'\) return macPasteTile\(value\);/);
-  assert.match(rs, /case 'key': if \(process\.platform === 'darwin'\) return macKeyStep\('key', value\);/);
-  assert.match(rs, /case 'text': if \(process\.platform === 'darwin'\) return macKeyStep\('text', value\);/);
-});
-
 test('main: a blocked key is never sent; EVERY blocked press is reported; the Settings jump is at most once a minute', async () => {
   const { api, out } = mainRig({ ok: false, reason: 'not-listed', app: 'Safari' });
   const r1 = await api.macKeyStep('key', 'command+s');
@@ -133,16 +126,72 @@ test('main: inside a macro the notice says the macro stopped; a paste tile names
   assert.deepEqual(m.out.pastes, ['t']);
 });
 
-test('main: a macro stops at its blocked step — later steps never run, nothing replays', async () => {
-  const loop = MAIN.match(/(macroDepth\+\+;\n[\s\S]*?finally \{ macroBusy = false; macroDepth--; \})/);
-  assert.ok(loop, 'macro loop not found');
-  const ran = [];
-  const ctx = { console: { log() {} }, macroBusy: true, macroDepth: 0, a: { steps: [{ kind: 'key', value: 'a' }, { kind: 'text', value: 'b' }, { kind: 'key', value: 'c' }] },
-    runStep: async s => { ran.push(s.value); return s.value === 'b' ? { ok: false, blocked: true } : { ok: true }; } };
+// The REAL dispatcher: runAction + runStep + the macOS key block, extracted from main.js and run with
+// mocked dependencies (platform darwin), so the routing and the macro stop are exercised, not grepped.
+function dispatcher(accessFor, o = {}) {
+  const start = MAIN.indexOf('let macroBusy = false;');
+  const end = MAIN.indexOf('// macOS paste tiles and macro key/text steps');
+  const keyStart = end, keyEnd = MAIN.indexOf('// Paste-text tile: write the configured text');
+  assert.ok(start > 0 && end > start && keyEnd > keyStart, 'dispatcher source not found');
+  const out = { notices: [], nav: [], taps: [], typed: [], pastes: [], winPaste: [], other: [] };
+  const ctx = {
+    console: { log() {} }, Date: { now: () => 0 }, process: { platform: o.platform || 'darwin' }, Array, Math, parseInt,
+    panelNotice: t => out.notices.push(t), openSettingsTab: t => { out.nav.push(t); return true; }, setupMacPaste() {},
+    macPaste: { keyAccess: () => accessFor('key'), pasteTile: async v => { out.pastes.push(v); const g = accessFor('paste'); return g.ok ? { ok: true } : g; } },
+    mediaKeys: { tapCombo: v => { out.taps.push(v); return true; }, typeString: v => { out.typed.push(v); return true; } },
+    pasteText: v => out.winPaste.push(v), sleep: async () => {}, openExternalUrl: v => out.other.push(v),
+    openConfigWindow() {}, gotoGrid() {}, rotateRunning: false,
+  };
   vm.createContext(ctx);
-  await vm.runInContext('(async () => {' + loop[1] + '})()', ctx);
-  assert.deepEqual(ran, ['a', 'b']);
-  assert.equal(ctx.macroDepth, 0); assert.equal(ctx.macroBusy, false);
+  vm.runInContext(MAIN.slice(start, end) + MAIN.slice(keyStart, keyEnd) + '\n;this.api = { runAction, runStep };', ctx);
+  return { api: ctx.api, out };
+}
+const allow = () => ({ ok: true });
+
+test('dispatcher (darwin): paste tile, key and text steps go through the gated path', async () => {
+  const d = dispatcher(allow);
+  await d.api.runAction({ type: 'paste_text', label: 'p', value: 'hello' });
+  await d.api.runAction({ type: 'key', label: 'k', value: 'command+s' });
+  await d.api.runAction({ type: 'text', label: 't', value: 'abc' });
+  assert.deepEqual(d.out.pastes, ['hello']); assert.deepEqual(d.out.taps, ['command+s']); assert.deepEqual(d.out.typed, ['abc']);
+  assert.deepEqual(d.out.winPaste, [], 'the old unchecked paste is not used on the Mac');
+});
+
+test('dispatcher (darwin): a blocked tile sends nothing and says so', async () => {
+  const d = dispatcher(() => ({ ok: false, reason: 'not-listed', app: 'Safari' }));
+  await d.api.runAction({ type: 'key', label: 'k', value: 'command+s' });
+  assert.deepEqual(d.out.taps, []);
+  assert.deepEqual(d.out.notices, ['Couldn\'t press command+s: “Safari” isn\'t one of the apps you allowed Bedrock Panel to control.']);
+});
+
+test('dispatcher (darwin): a macro stops at its blocked step — later steps never run, nothing replays, and the notice says so', async () => {
+  const d = dispatcher(kind => kind === 'key' ? { ok: true } : { ok: false, reason: 'accessibility' });
+  await d.api.runAction({ type: 'macro', label: 'm', steps: [
+    { kind: 'key', value: 'a' }, { kind: 'url', value: 'https://example.invalid/' }, { kind: 'paste_text', value: 'blocked' }, { kind: 'key', value: 'c' }, { kind: 'text', value: 'd' }] });
+  assert.deepEqual(d.out.taps, ['a'], 'the key after the blocked paste never ran');
+  assert.deepEqual(d.out.other, ['https://example.invalid/']);
+  assert.deepEqual(d.out.pastes, ['blocked']); assert.deepEqual(d.out.typed, []);
+  assert.deepEqual(d.out.notices, ['Couldn\'t paste: macOS hasn\'t allowed Bedrock Panel to press keys in other apps. Macro stopped.']);
+  // A second press runs again from the start (macroBusy was released) and fails again, visibly.
+  await d.api.runAction({ type: 'macro', label: 'm', steps: [{ kind: 'paste_text', value: 'blocked' }, { kind: 'key', value: 'c' }] });
+  assert.equal(d.out.notices.length, 2); assert.deepEqual(d.out.taps, ['a']);
+});
+
+test('dispatcher (Windows/Linux): unchanged — paste/key/text use the existing paths', async () => {
+  const d = dispatcher(() => { throw new Error('gate must not be consulted'); }, { platform: 'win32' });
+  await d.api.runAction({ type: 'macro', label: 'm', steps: [{ kind: 'paste_text', value: 'p' }, { kind: 'key', value: 'k' }, { kind: 'text', value: 't' }] });
+  assert.deepEqual(d.out.winPaste, ['p']); assert.deepEqual(d.out.taps, ['k']); assert.deepEqual(d.out.typed, ['t']);
+});
+
+test('main: no-addon / check-failed / a failed send / own window: notice only, never the permission page', async () => {
+  for (const reason of ['no-addon', 'check-failed', 'own-window']) {
+    const m = mainRig({ ok: false, reason });
+    await m.api.macKeyStep('key', 'x');
+    assert.equal(m.out.notices.length, 1, reason); assert.deepEqual(m.out.nav, [], reason);
+  }
+  const m = mainRig({ ok: false, reason: 'accessibility' });
+  await m.api.macKeyStep('key', 'x');
+  assert.deepEqual(m.out.nav, ['mac-permissions']);
 });
 
 test('main: the Hardware status carries the add-on answer; mac-permissions is an openable Settings target', () => {

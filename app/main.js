@@ -2358,8 +2358,9 @@ function macKeyText(what, r) {
 function macKeyBlocked(what, r, inMacro) {
   console.log('[keys] ' + what + ' blocked: ' + r.reason + (r.app ? ' (' + r.app + ')' : ''));
   panelNotice(macKeyText(what, r) + (inMacro ? ' Macro stopped.' : ''));
-  // The fix lives on the permission block; a failed keystroke or our own window in front has none there.
-  if (!['error', 'own-window'].includes(r.reason) && Date.now() - macKeyNavAt >= MAC_KEY_NAV_EVERY_MS) {
+  // Only macOS's own refusal is fixed on the permission block. A missing or broken add-on (no-addon,
+  // check-failed), a failed keystroke or our own window in front is not, so those get the notice only.
+  if (['accessibility', 'not-listed'].includes(r.reason) && Date.now() - macKeyNavAt >= MAC_KEY_NAV_EVERY_MS) {
     macKeyNavAt = Date.now();
     openSettingsTab('mac-permissions');
   }
