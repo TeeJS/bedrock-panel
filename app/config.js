@@ -7450,10 +7450,65 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
     });
   })();
 
+  // ---- hotkeys the OS refused (another program holds the combination) ----
+  // Main sends the list after every registration pass. Each failed hotkey's box gets a red outline
+  // and a "Not working" line under it, on whichever page or tab it is. The boxes are re-rendered all
+  // the time, so the marks are re-applied whenever the editor's content changes.
+  let failedHotkeys = [], failedHotkeyText = '';
+  function markFailedHotkeys() {
+    document.querySelectorAll('.hkwrap').forEach(wrap => {
+      const inp = wrap.querySelector('input');
+      const bad = !!(inp && inp.value && failedHotkeys.includes(inp.value));
+      wrap.classList.toggle('hkfail', bad);
+      const next = wrap.nextElementSibling;
+      const msg = next && next.classList && next.classList.contains('hkfailmsg') ? next : null;
+      if (bad && !msg) {
+        const m = document.createElement('span'); m.className = 'hkfailmsg'; m.textContent = failedHotkeyText;
+        wrap.insertAdjacentElement('afterend', m);
+      } else if (!bad && msg) msg.remove();
+    });
+  }
+  (function wireFailedHotkeys() {
+    let t = null;
+    const soon = () => { if (t) return; t = setTimeout(() => { t = null; markFailedHotkeys(); }, 60); };
+    try { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    document.addEventListener('keyup', soon, true);    // a new combination was pressed into a box
+    document.addEventListener('click', soon, true);    // a box was cleared
+    if (configApi.getHotkeyFailures) configApi.getHotkeyFailures().then(r => { failedHotkeys = (r && r.combos) || []; failedHotkeyText = (r && r.text) || ''; soon(); }).catch(() => {});
+    if (configApi.onHotkeyFailures) configApi.onHotkeyFailures(combos => { failedHotkeys = combos; soon(); });
+  })();
+  // Opens the page, pane or Settings tab that holds this hotkey and puts the cursor in its box.
+  async function goToHotkey(combo) {
+    if (!combo) return;
+    const OPT_KEYS = ['dictationHotkey', 'applyHotkey', 'cleanupHotkey', 'rewriteHotkey', 'micHotkey', 'translateHotkey'];
+    const grids = config.grids || [], panes = config.panes || [];
+    const g = grids.findIndex(x => x && (x.shortcut === combo || OPT_KEYS.some(k => (x.options || {})[k] === combo)));
+    const p = panes.findIndex(x => x && x.shortcut === combo);
+    if (g >= 0) { leftTab = 'pages'; view = 'pages'; gi = g; ti = -1; selEnd = -1; }
+    else if (p >= 0) { leftTab = 'panes'; view = 'panes'; paneIndex = p; ti = -1; selEnd = -1; }
+    else {
+      // Rotation, page forward/back and dashboard reload live on Settings → Software; the meeting
+      // slide hotkeys on Settings → Meeting.
+      const me = (config.settings || {}).meeting || {};
+      settingsTab = [me.slideHotkeyToggle, me.slideHotkeySelect, me.slideHotkeyManual].includes(combo) ? 'meeting' : 'software';
+      if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
+    }
+    render();
+    // The box may be filled in a moment after render (app pages load their options asynchronously).
+    let tries = 0;
+    const find = () => {
+      const inp = Array.from(document.querySelectorAll('.col.editor input')).find(i => i.value === combo);
+      if (inp) { try { inp.scrollIntoView({ block: 'center' }); inp.focus(); } catch (e) {} markFailedHotkeys(); }
+      else if (++tries < 20) setTimeout(find, 150);
+    };
+    find();
+  }
+
   // A message elsewhere (e.g. "No speech server is set up yet.") can open the editor on one Settings
   // tab. Main sends that at did-finish-load, before the async start-up below has the config, so the
   // listener is registered now and a request that arrives early waits until the editor is ready.
   const settingsNav = makeSettingsTabQueue(async target => {
+    if (target.indexOf('hotkey:') === 0) { goToHotkey(target.slice(7)); return; }   // a hotkey the OS refused: open its own page or tab
     // A target is a tab, or a tab plus the section to scroll to (main's OPENABLE_SETTINGS_TABS).
     const [tab, section] = ({ 'hardware-typing': ['hardware', 'secLinuxTyping'], 'mac-permissions': ['hardware', 'secMacPerms'] })[target] || [target, ''];
     settingsTab = tab;

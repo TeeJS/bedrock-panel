@@ -50,6 +50,9 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   onConfigChangedExternally(cb) { ipcRenderer.on('configChangedExternally', () => cb()); },
   // Fired when a message elsewhere asks to open one Settings tab (main allowlists the id).
   onOpenSettingsTab(cb) { ipcRenderer.on('openSettingsTab', (_e, tab) => cb(String(tab || ''))); },
+  // Hotkeys the OS refused (another program holds them): the list now, and each change to it.
+  getHotkeyFailures() { return ipcRenderer.invoke('getHotkeyFailures'); },
+  onHotkeyFailures(cb) { ipcRenderer.on('hotkeyFailures', (_e, combos) => cb(Array.isArray(combos) ? combos.map(String) : [])); },
   listOAuthProviders() { return ipcRenderer.invoke('listOAuthProviders'); },
   connectOAuthProvider(provider, scopes) { return ipcRenderer.invoke('connectOAuthProvider', provider, scopes); },
   disconnectOAuthProvider(provider) { return ipcRenderer.invoke('disconnectOAuthProvider', provider); },

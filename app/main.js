@@ -272,6 +272,8 @@ const { shouldSweepIconFile, iconsOffline } = require('./iconCache'); // pure: l
 const { createSlideCapture } = require('./slideCapture');       // hidden-window slide capture (getDisplayMedia -> screenshots)
 const { createLucidDictation } = require('./lucidtypeDictation'); // hidden-window LucidType dictation (mic + VAD -> Wyoming STT -> text)
 const lucidWyoming = require('./claudevoice-wyoming');          // Wyoming STT client (transcribe) for dictation
+const HKF = require('./hotkeyFailures');                          // hotkeys the OS refused: told to the user, fixed from the editor
+const hotkeyFailures = HKF.createHotkeyFailures();
 const LTM = require('./lucidtypeModes');                           // hands-free dictation: the one source of names/labels/limits
 const { createHandsfree } = require('./lucidtypeHandsfree');      // hands-free dictation: one recording -> one paste at the cursor
 const lucidAImod = require('./lucidtypeAI');                    // LucidType cleanup/rewrite AI routing (agents / OWUI / direct endpoint)
@@ -4064,12 +4066,43 @@ function registerHotkey(combo, label, fn) {
     // Successes are logged too (one line per combo, on launch and every editor save), so main.log
     // shows exactly which combos are live rather than only the ones that failed.
     console.log(ok ? 'shortcut registered:' : 'shortcut already in use, not registered:', combo, label);
-  } catch (e) { console.log('shortcut register error:', combo, '-', e.message); }
+    if (!ok) hotkeyFailures.add(combo, label);
+  } catch (e) { console.log('shortcut register error:', combo, '-', e.message); hotkeyFailures.add(combo, label); }
+}
+// Opens (or raises) the editor on the page or Settings tab that holds this hotkey. The editor finds
+// the owner itself from its own copy of the config ('hotkey:<combo>' on the Settings-tab channel,
+// which already waits for a cold editor to finish starting).
+function openHotkeyInEditor(combo) {
+  openConfigWindow();
+  const wc = configWin && !configWin.isDestroyed() ? configWin.webContents : null;
+  if (!wc) return false;
+  const go = () => { try { wc.send('openSettingsTab', 'hotkey:' + combo); } catch (e) {} };
+  if (wc.isLoading()) wc.once('did-finish-load', go); else go();
+  return true;
+}
+// After every registration pass: the editor's boxes and the tray menu show which hotkeys failed, and
+// a failure the user hasn't heard about yet gets one notice whose click opens the editor on it.
+function reportHotkeyFailures() {
+  const list = hotkeyFailures.list();
+  try { if (configWin && !configWin.isDestroyed()) configWin.webContents.send('hotkeyFailures', list.map(f => f.combo)); } catch (e) {}
+  try { refreshTray(); } catch (e) {}
+  const fresh = hotkeyFailures.takeNew();
+  const notice = HKF.noticeFor(fresh);
+  if (!notice) return;
+  console.log('[shortcuts] not working: ' + fresh.map(f => f.combo + ' ' + f.label).join('; '));
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title: notice.title, body: notice.body, silent: true });
+    n.on('click', () => openHotkeyInEditor(fresh[0].combo));
+    n.on('failed', (_e, err) => console.log('[notify] not delivered: ' + err));
+    n.show();
+  } catch (e) { console.log('[shortcuts] notice failed: ' + (e && e.message)); }
 }
 // Per-page global hotkeys: register each page's `shortcut` so pressing it (system-wide) jumps the panel
 // to that page. Re-applied on launch and after every editor save; a combo another app owns just fails to
 // register (logged). Requires app-ready.
 function applyShortcuts() {
+  hotkeyFailures.begin();
   try { shortcuts.unregisterAll(); } catch (e) {}
   for (const g of (config.grids || [])) {
     registerHotkey(g.shortcut, '-> ' + g.id, () => {
@@ -4123,6 +4156,7 @@ function applyShortcuts() {
   registerHotkey(lt.rewriteHotkey, '-> lucidtype rewrite', () => { if (lucidDictation) lucidDictation.runRewrite(); });
   registerSlideHotkeys();   // last, after the unregisterAll above, so a settings change re-arms them
   try { shortcuts.apply(); } catch (e) { console.log('[shortcuts] apply failed: ' + (e && e.message)); }
+  reportHotkeyFailures();
 }
 // Slide-capture global hotkeys (toggle capture / select window / manual capture). Registered as part
 // of applyShortcuts() so an editor save re-applies them; only while the feature is enabled and a combo
@@ -4365,6 +4399,7 @@ function trayMenu() {
     ...(appUpdater ? appUpdater.trayItems() : []),
     { type: 'separator' },
     { label: 'Open editor', click: () => openConfigWindow() },
+    ...hotkeyFailures.combos().slice(0, 5).map(c => ({ label: HKF.trayLabel(c), click: () => openHotkeyInEditor(c) })),   // each opens the editor on that hotkey
     ...lucidTrayItemsSafe(),   // LucidType: Dictation mode submenu (+ Reset recording bar position in hands-free modes)
     { label: micState ? 'Mic: on — click to disable' : 'Mic: off — click to enable', click: () => toggleMic() },
     { label: ringOn ? 'Knob ring: on — click to turn off' : 'Knob ring: off — click to turn on', click: () => toggleKnobRing() },
@@ -5286,6 +5321,8 @@ app.whenReady().then(async () => {
   // Linux: try the virtual keyboard again without privileges (after the rule was installed by hand).
   ipcMain.handle('linuxTyping:recheck', (e) => (isFrom(e, configWin) && linuxTypingAccess) ? linuxTypingAccess.recheck() : { started: false });
   ipcMain.handle('getAppVersion', (e) => isFrom(e, configWin) ? app.getVersion() : null);
+  // Hotkeys the OS refused on the latest pass, for the editor's "Not working" line under each box.
+  ipcMain.handle('getHotkeyFailures', (e) => isFrom(e, configWin) ? { combos: hotkeyFailures.combos(), text: HKF.FIELD_TEXT } : { combos: [], text: '' });
   // App updates (updater.js): status for Settings > Software > Updates, a manual check, reopen the prompt.
   ipcMain.handle('updates:getStatus', (e) => (isFrom(e, configWin) && appUpdater) ? appUpdater.getStatus() : null);
   ipcMain.handle('updates:checkNow', (e) => (isFrom(e, configWin) && appUpdater) ? appUpdater.checkNow() : { started: false });
