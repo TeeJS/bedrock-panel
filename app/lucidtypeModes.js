@@ -42,6 +42,7 @@ const STYLES = Object.freeze([
 const DEFAULTS = Object.freeze({ dictationMode: 'page', handsfreeFinish: 'cleanup', handsfreeStyle: 'professional', barPos: null });
 
 // User-visible text. Bar messages are cut to MSG_MAX characters; the full error goes to main.log.
+// Our own bar messages must fit MSG_MAX whole (a test checks), so only outside text is ever cut.
 const TEXT = Object.freeze({
   modeMenu: 'Dictation mode',
   whenYouStop: 'When you stop',
@@ -58,11 +59,18 @@ const TEXT = Object.freeze({
   barMove: 'Drag to move', // the ⋮ grip's tooltip
   customDisabled: 'Custom (no prompt set)',
   customNeedsPrompt: 'Custom style needs a custom prompt. Add one under Rewrite, or pick another style.',
-  aiFailed: reason => 'The AI step failed (' + reason + '), so what you said was pasted as is.',
+  // Only the outside reason is shortened, so the sentence always ends in full within MSG_MAX.
+  aiFailed: reason => {
+    const pre = 'The AI step failed (', post = '), so what you said was pasted as is.';
+    const room = LIMITS.MSG_MAX - pre.length - post.length;
+    let r = String(reason == null ? '' : reason).replace(/\s+/g, ' ').trim();
+    if (r.length > room) r = r.slice(0, room - 1) + '…';
+    return pre + r + post;
+  },
   sttStopped: 'Speech server stopped responding; the rest wasn\'t transcribed.',
   noStt: 'No speech server is set up. Add it in Settings → TTS/STT.',
-  pasteNoAccessibility: 'Can\'t paste: allow Bedrock Panel under Privacy & Security → Accessibility. The text is on the clipboard.',
-  pasteNoUinput: 'Can\'t paste: no access to /dev/uinput (see the Linux setup guide). The text is on the clipboard.',
+  pasteNoAccessibility: 'To paste, allow Bedrock Panel in Privacy & Security → Accessibility. Text is on clipboard.',
+  pasteNoUinput: 'Can\'t paste: no /dev/uinput access (see the Linux setup guide). Text is on the clipboard.',
   pasteFailed: 'Couldn\'t paste. The text is on the clipboard.',
 });
 
