@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   saveConfig(config) { return ipcRenderer.invoke('saveConfigFromEditor', config); },
   // Fired when something outside the editor changed config (an accepted AI panel, a counter tile).
   onConfigChangedExternally(cb) { ipcRenderer.on('configChangedExternally', () => cb()); },
+  // Fired when a message elsewhere asks to open one Settings tab (main allowlists the id).
+  onOpenSettingsTab(cb) { ipcRenderer.on('openSettingsTab', (_e, tab) => cb(String(tab || ''))); },
   listOAuthProviders() { return ipcRenderer.invoke('listOAuthProviders'); },
   connectOAuthProvider(provider, scopes) { return ipcRenderer.invoke('connectOAuthProvider', provider, scopes); },
   disconnectOAuthProvider(provider) { return ipcRenderer.invoke('disconnectOAuthProvider', provider); },

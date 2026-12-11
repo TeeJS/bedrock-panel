@@ -7341,6 +7341,14 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
     // Pages can arrive while the editor is open — an accepted AI panel is added by the main process,
     // not by this window. Re-read so it shows up (and so this window's next Save doesn't write a
     // stale copy back over it). With unsaved edits we must not clobber them, so say so instead.
+    if (configApi.onOpenSettingsTab) {
+      configApi.onOpenSettingsTab(async tab => {
+        settingsTab = tab;
+        if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
+        render();
+        const sc = document.querySelector('.col.editor'); if (sc) sc.scrollTop = 0;
+      });
+    }
     if (configApi.onConfigChangedExternally) {
       let extReloadTimer = null;
       const applyExternalReload = async () => {

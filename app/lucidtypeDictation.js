@@ -35,7 +35,7 @@ function createLucidDictation(deps) {
   let review = { active: false, kind: '', original: '', proposed: '', status: '', error: '', mode: '' };   // status: working|ready|error
   // Why dictation isn't producing text. kind says what clears it: 'hearing' clears when a clip
   // arrives, 'stt' on the next successful transcript, the rest on the next start.
-  let notice = { text: '', level: '', kind: '' };   // level: 'error' | 'warn'
+  let notice = { text: '', level: '', kind: '', action: '' };   // level: 'error' | 'warn'; action: a Settings tab the panel offers to open
   let micNotice = null;   // this session's mic warning, shown again once a passing notice clears
   let startMsg = null, ackTimer = null, retried = false;   // start-confirmation watchdog
   // Hands-free session (lucidtypeHandsfree.js): the same capture window, but its text goes to the
@@ -45,11 +45,11 @@ function createLucidDictation(deps) {
   let sessionSeq = 0;
   function capturing() { return dictating || !!session; }
 
-  function state() { return { dictating, transcript, seq, pending, review: Object.assign({}, review), notice: notice.text, noticeLevel: notice.level }; }
+  function state() { return { dictating, transcript, seq, pending, review: Object.assign({}, review), notice: notice.text, noticeLevel: notice.level, noticeAction: notice.action || '' }; }
   function notify() { try { if (d.onState) d.onState(state()); } catch (e) {} }
   function bump() { seq = (seq + 1) % 2147483647; notify(); }
-  function setNotice(kind, level, text) {
-    notice = { text, level, kind };
+  function setNotice(kind, level, text, action) {
+    notice = { text, level, kind, action: action || '' };
     if (kind === 'mic') micNotice = notice;
     bump();
   }
@@ -169,7 +169,7 @@ function createLucidDictation(deps) {
     const ep = d.resolveEndpoints ? d.resolveEndpoints() : {};
     if (!ep.sttHost || !ep.sttPort) {
       log('utterance dropped: no STT endpoint configured');
-      setNotice('stt', 'error', 'No speech server is set. Add one in Settings → TTS/STT.');
+      setNotice('stt', 'error', 'No speech server is set up yet.', 'ttsstt');
       return;
     }
     pending += 1;

@@ -102,6 +102,7 @@ let onSlide = null;   // slide capture: window list / select / start / stop / ma
 let onHighlight = null;   // mid-meeting highlights: start / stop / cancel remote
 let getDeviceDiagnostics = null;   // Device Diagnostics served app: live Display/Touch/Knob snapshot
 let getLucidState = null, onLucidDictation = null, onLucidApply = null, onLucidEdit = null, onLucidSetMic = null;   // LucidType dictation: panel poller + start/stop + apply + edit-sync + on-panel mic pick
+let onLucidOpenSetting = null;   // LucidType notice action: open the editor on a Settings tab
 let onLucidCleanup = null, onLucidRewrite = null, onLucidReview = null, onLucidSetMode = null;   // LucidType cleanup/rewrite (Phase 2): run + review apply/refine/cancel + rewrite-mode pick
 const lucidSubscribers = new Set();   // open SSE responses for the LucidType page (pushed by main via lucidBroadcast)
 let diagnosticsHtml = FALLBACK;
@@ -1102,6 +1103,9 @@ async function handler(req, res) {
   if (url === '/lucidtype-review/cancel') {
     return runRemote(res, onLucidReview, undefined, 'cancel');
   }
+  if (url.indexOf('/lucidtype-open-setting/') === 0) {   // main allowlists the tab id
+    return runRemote(res, onLucidOpenSetting, undefined, decodeURIComponent(url.slice('/lucidtype-open-setting/'.length)));
+  }
   if (url.indexOf('/lucidtype-set-mode/') === 0) {
     return runRemote(res, onLucidSetMode, undefined, decodeURIComponent(url.slice('/lucidtype-set-mode/'.length)));
   }
@@ -1197,6 +1201,7 @@ function start(opts) {
   onLucidRewrite = opts.onLucidRewrite || null;
   onLucidReview = opts.onLucidReview || null;
   onLucidSetMode = opts.onLucidSetMode || null;
+  onLucidOpenSetting = opts.onLucidOpenSetting || null;
   getShortcuts = opts.getShortcuts || null;
   getPages = opts.getPages || null;
   onGoto = opts.onGoto || null;
@@ -1370,6 +1375,7 @@ function stop() {
   onLucidRewrite = null;
   onLucidReview = null;
   onLucidSetMode = null;
+  onLucidOpenSetting = null;
   appOAuth = null;
   appHost = null;
   githubApp = null;
