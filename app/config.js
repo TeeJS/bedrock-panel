@@ -32,7 +32,7 @@ function makeSettingsTabQueue(go) {
   // Hands-free dictation labels/keys/texts from main's lucidtypeModes.js (the one source of names), lazy-loaded
   // the first time the LucidType page is shown. lucidModeTouched: the Dictation mode dropdown was changed in
   // this editor session, so the save sends lucidModeTouched and main keeps our mode instead of the live one.
-  let lucidModes = null, lucidModeTouched = false;
+  let lucidModes = null, lucidModeTouched = false, ltPasteTimer = null;
   let selRoutineId = null, routineQuery = '';   // Routines tab master-detail: selection tracked by stable id, plus the search box text
   // Left sidebar tab (Pages vs Groups vs Panes list) + which group/pane is being edited.
   let leftTab = 'pages', groupIndex = -1, paneIndex = -1, paneSlotDragFrom = -1, paneSlotDragCol = '';
@@ -2911,7 +2911,10 @@ function makeSettingsTabQueue(go) {
           <select id="ltFinish" style="width:230px">${opts(FINISHES, finish)}</select></div>
         <div class="row" id="ltStyleRow" style="display:${mode === 'polished' && finish === 'style' ? '' : 'none'}"><label style="width:auto">${esc(TEXT.style)}</label>
           <select id="ltHfStyle" style="width:230px">${opts(STYLES, style)}</select></div>
-        <p class="hint" id="ltHfHint" style="display:${mode === 'page' ? 'none' : ''}">${esc(TEXT.handsfreeHint)}</p>`;
+        <p class="hint" id="ltHfHint" style="display:${mode === 'page' ? 'none' : ''}">${esc(TEXT.handsfreeHint)}</p>
+        ${IS_MAC ? `<div class="row" id="ltPasteRow" style="display:none"><label style="width:auto">Pasting</label>
+          <span class="stpill off" id="ltPasteStatus"></span><button id="ltPasteSetup" type="button"></button></div>
+          <p class="hint" id="ltPasteHint" style="display:none">Applies to all your hands-free dictation. Saved right away.</p>` : ''}`;
     };
     const lucidTypeBox = `<div style="margin-top:10px">
         <p class="hint">The mic used for dictation is the app-wide default from <b>Settings → General → Audio</b>. To use a different mic for just this page, turn on <b>Override default audio sources</b> under <b>Advanced settings</b> below.</p>
@@ -3269,7 +3272,34 @@ function makeSettingsTabQueue(go) {
           document.getElementById('ltFinishRow').style.display = mode === 'polished' ? '' : 'none';
           document.getElementById('ltStyleRow').style.display = mode === 'polished' && finish === 'style' ? '' : 'none';
           document.getElementById('ltHfHint').style.display = mode === 'page' ? 'none' : '';
+          showPaste();
         };
+        // Mac: the Pasting line (hands-free only), kept current by main while this page shows.
+        const pasteRow = document.getElementById('ltPasteRow');
+        const showPaste = () => {
+          if (!pasteRow || !pasteRow.isConnected || !configApi.getLucidPaste) return;
+          configApi.getLucidPaste().then(p => {
+            const on = !!p && document.getElementById('ltDictMode').value !== 'page';
+            pasteRow.style.display = document.getElementById('ltPasteHint').style.display = on ? '' : 'none';
+            if (!on) return;
+            const [cls, text, button] = p.method === 'clipboard' ? ['ok', 'clipboard only', 'Change…']
+              : p.permission === 'granted' ? ['ok', 'allowed', 'Change…']
+              : p.permission === 'unavailable' ? ['off', 'not working in this copy', 'Fix…']
+              : p.permission === 'error' ? ['off', 'couldn’t check', 'Fix…']
+              : p.permission === 'chosen-apps' ? ['ok', 'allowed for the apps you chose', 'Add apps…']
+              : ['off', 'not allowed yet', 'Set up pasting…'];
+            const st = document.getElementById('ltPasteStatus');
+            st.className = 'stpill ' + cls; st.textContent = text;
+            const btn = document.getElementById('ltPasteSetup');
+            btn.textContent = button; btn.disabled = p.busy; btn.title = p.busy ? 'Finish dictating first' : '';
+          }).catch(() => {});
+        };
+        if (pasteRow) {
+          document.getElementById('ltPasteSetup').onclick = () => configApi.openLucidPasteSetup();
+          showPaste();
+          clearInterval(ltPasteTimer);
+          ltPasteTimer = setInterval(() => { if (pasteRow.isConnected) showPaste(); else clearInterval(ltPasteTimer); }, 2000);
+        }
         document.getElementById('ltDictMode').onchange = e => { lucidModeTouched = true; setOpt(K.mode, e.target.value); showHf(); };
         document.getElementById('ltFinish').onchange = e => { setOpt(K.finish, e.target.value); showHf(); };
         document.getElementById('ltHfStyle').onchange = e => setOpt(K.style, e.target.value);

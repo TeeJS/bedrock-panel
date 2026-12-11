@@ -2522,6 +2522,7 @@ function mergeLiveLucidOptions(prevCfg, newCfg) {
   if (!was || !now) return;
   const wo = was.options || {};
   if (!now.options) now.options = {};
+  // Never edited in the editor, so the live one always wins.
   if (LTM.KEYS.barPos in wo) now.options[LTM.KEYS.barPos] = wo[LTM.KEYS.barPos];
   if (!touched && LTM.KEYS.mode in wo) now.options[LTM.KEYS.mode] = wo[LTM.KEYS.mode];
 }
@@ -2531,10 +2532,11 @@ function lucidMode() { return LTM.validMode(lucidtypeSettings().dictationMode); 
 function setLucidOption(key, value) {
   const g = lucidtypeGrid();
   if (!g) return false;
+  const modeWas = lucidMode();
   if (!g.options) g.options = {};
   g.options[key] = value;
   saveConfig();
-  if (key === LTM.KEYS.mode) refreshTray();
+  if (key === LTM.KEYS.mode) { refreshTray(); offerPasteSetup(modeWas, lucidMode()); }
   return true;
 }
 function lucidHandsfreeSettings() {
@@ -2555,6 +2557,15 @@ function onDictationHotkey() {
 // still paste it themselves, and the bar says why (#paste never silent).
 // isCurrent (optional) is checked right before the keystroke: hands-free's X can land in the 30 ms gap.
 function pasteAtCursor(text, isCurrent) {
+  // The Mac's own rules and setup (macPaste.js), always: the keys below know nothing of "Clipboard only".
+  if (process.platform === 'darwin') {
+    setupMacPaste();
+    return macPaste.paste(text, isCurrent).then(r => {
+      // It has led to the setup already, so a setup offer still waiting must not pop up after it.
+      if (['accessibility', 'no-addon', 'check-failed'].includes(r.reason)) pasteOfferPending = false;
+      return r;
+    });
+  }
   const ready = (mediaKeys && typeof mediaKeys.pasteReadiness === 'function') ? mediaKeys.pasteReadiness() : { ok: true };
   return clipboardWrite(text).then(() => {
     if (!ready || !ready.ok) return { ok: false, reason: (ready && ready.reason) || 'unavailable' };
@@ -2565,6 +2576,66 @@ function pasteAtCursor(text, isCurrent) {
       res(sent === false ? { ok: false, reason: 'error' } : { ok: true });
     }, 30));
   }, e => { console.log('[lucidtype] clipboard write failed: ' + e.message); return { ok: false, reason: 'error' }; });
+}
+// The Mac's pasting, the same as LucidType's: macPaste.js (the rules) + lucidtypePasteSetup.js (the window
+// that takes the user to the permission). Both null off the Mac.
+let macPaste = null, pasteSetup = null;
+// "Paste for me" ('') or "Clipboard only" ('clipboard'): one choice for the whole app, not a page's option.
+// Only the Pasting window changes it, saved right away; false = it couldn't be saved, so it didn't change.
+function lucidPasteMethod() { return require('./lucidtypePasteSetup').validMethod((config.settings || {}).handsfreePaste); }
+function setLucidPasteMethod(v) {
+  if (!config.settings) config.settings = {};
+  const previous = config.settings.handsfreePaste;
+  config.settings.handsfreePaste = v;
+  if (saveConfig()) return true;
+  config.settings.handsfreePaste = previous;
+  return false;
+}
+// An editor Save carries the editor's copy of the settings, which may predate the choice above.
+function keepLivePasteMethod(prevCfg, newCfg) {
+  const live = (prevCfg.settings || {}).handsfreePaste;
+  if (live === undefined) delete newCfg.settings.handsfreePaste; else newCfg.settings.handsfreePaste = live;
+}
+function setupMacPaste() {
+  if (process.platform !== 'darwin' || macPaste) return;
+  const { createPasteSetup, appLocation, CLIPBOARD_ONLY } = require('./lucidtypePasteSetup');
+  const log = msg => console.log('[lucidtype] ' + msg);
+  macPaste = require('./macPaste').createMacPaste({
+    log, clipboardWrite,
+    clipboardOnly: () => lucidPasteMethod() === CLIPBOARD_ONLY,
+    pasteIntoSelf: () => {
+      const w = BrowserWindow.getFocusedWindow();
+      // The setup window has no text box: pasting there would lose the text without a word.
+      if (!w || pasteSetup.isWindow(w)) return false;
+      w.webContents.paste();
+      return true;
+    },
+    openSetup: how => pasteSetup.open(how),
+  });
+  pasteSetup = createPasteSetup({ BrowserWindow, screen, macPaste, log,
+    getMethod: lucidPasteMethod,
+    setMethod: setLucidPasteMethod,
+    busy: lucidBusy,
+    openPage: () => macPermissions.openSettings('accessibility'),
+    openDownload: () => openExternalUrl(require('./updater').releasePageUrl(app.getVersion()) || 'https://github.com/TeeJS/bedrock-panel/releases'),
+    location: () => appLocation(path.resolve(app.getPath('exe'), '..', '..', '..'), app.getPath('home')),
+    dark: () => nativeTheme.shouldUseDarkColors });
+}
+// A dictation, or its text on the way to the cursor: a window opening now would catch the paste.
+function lucidBusy() { return !!((lucidHandsfree && lucidHandsfree.isBusy()) || (lucidDictation && lucidDictation.isDictating())); }
+// Hands-free just got switched on (tray or editor): if the Mac would block its paste, say so, once
+// nothing is being dictated. Called again, without arguments, whenever a dictation ends.
+let pasteOfferPending = false;
+function offerPasteSetup(was, now) {
+  if (!pasteSetup) return;
+  if (now !== was) pasteOfferPending = LTM.isHandsfree(now);
+  if (!pasteOfferPending || lucidBusy() || (lucidHandsfree && lucidHandsfree.isActive())) return;   // not over the bar's message either
+  pasteOfferPending = false;
+  pasteSetup.openIfNeeded();
+}
+// A button on a recording-bar message (LTM.ACTIONS).
+function onLucidMessageAction(id) {
+  if (id === LTM.ACTIONS.pasteSetup.id && pasteSetup) pasteSetup.open('page');
 }
 // The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
 function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
@@ -2583,6 +2654,7 @@ function lucidTrayItemsSafe() {
 // Hands-free controller + recording bar, created once lucidDictation exists.
 function setupLucidHandsfree() {
   if (!lucidDictation || lucidHandsfree) return;
+  try { setupMacPaste(); } catch (e) { console.log('[lucidtype] Mac pasting setup unavailable: ' + e.message); }
   try {
     const { createBarWindow } = require('./lucidtypeBarWindow');
     lucidBar = createBarWindow({
@@ -2603,9 +2675,10 @@ function setupLucidHandsfree() {
     capture: lucidDictation,
     transform: lucidRunTransform,
     paste: pasteAtCursor,
+    onMessageAction: onLucidMessageAction,
     bar: lucidBar || noBar,
     look: () => effectiveTheme(lucidtypeGrid()),
-    onActive: on => setLucidTrayRecording(on),
+    onActive: on => { setLucidTrayRecording(on); if (!on) offerPasteSetup(); },
     log: msg => console.log('[lucidtype] ' + msg),
   });
 }
@@ -2724,6 +2797,7 @@ function onLucidState(st) {
     setLucidTrayRecording(true);
   } else if (!now && lucidWasDictating) {
     setLucidTrayRecording(false);
+    offerPasteSetup();
   }
   lucidWasDictating = now;
 }
@@ -4330,8 +4404,7 @@ function createTray() {
   try {
     img = nativeImage.createFromBuffer(fs.readFileSync(path.join(__dirname, 'icon.png')));
     if (process.platform === 'darwin') {
-      img = img.resize({ width: 18, height: 18 });   // macOS menu bar wants a small icon — the raw 256px app logo rendered as an oversized blob by the notch
-      img.setTemplateImage(true);                      // monochrome menu-bar glyph that adapts to light/dark (macOS HIG)
+      img = require('./macTrayIcon').macTrayIcon(nativeImage, img);   // small, and a shape that adapts to a light or dark menu bar
     }
   } catch (e) { img = nativeImage.createEmpty(); }
   trayImgNormal = img;
@@ -5399,7 +5472,9 @@ app.whenReady().then(async () => {
     if (previousDiscordApplicationId !== discordApplicationId(newCfg.settings.discord)
       && newCfg.settings.oauth && newCfg.settings.oauth.tokens) delete newCfg.settings.oauth.tokens.discord;
     newCfg.settings.obs = normalizeObsSettings(newCfg.settings.obs);
+    keepLivePasteMethod(previousConfig, newCfg);
     mergeLiveLucidOptions(previousConfig, newCfg);   // keep a tray mode change / bar drag made while the editor was open (#26)
+    const lucidModeWas = lucidMode();
     config = newCfg;
     if (config.grids.some(g => g.id === active)) config.activeGridId = active;
     else if (!config.grids.some(g => g.id === config.activeGridId)) config.activeGridId = (config.grids[0] || {}).id || null;
@@ -5407,6 +5482,7 @@ app.whenReady().then(async () => {
     const saved = saveConfig();
     editorSaveInFlight = false;
     if (!saved) { config = previousConfig; return { ok: false, error: 'secure persistence failed' }; }
+    offerPasteSetup(lucidModeWas, lucidMode());
     if (githubClientChanged) { oauthHandler.clearRefresh('github'); oauthHandler.cancelDeviceFlow('github'); }
     if (githubClientChanged || githubSettingsChanged) { try { sysserver.clearGitHubCapability(); } catch (error) {} }
     if (appUpdater) appUpdater.applySettings();                 // automatic updates on/off, betas
@@ -5718,6 +5794,10 @@ app.whenReady().then(async () => {
     if (!isFrom(e, configWin)) return null;
     return JSON.parse(JSON.stringify({ KEYS: LTM.KEYS, MODES: LTM.MODES, FINISHES: LTM.FINISHES, STYLES: LTM.STYLES, DEFAULTS: LTM.DEFAULTS, TEXT: LTM.TEXT }));
   });
+  // The LucidType page's "Pasting" line (Mac): what it is set to and whether macOS allows it; the button
+  // opens the setup window. null off the Mac, so the line isn't drawn.
+  ipcMain.handle('getLucidPaste', (e) => (isFrom(e, configWin) && macPaste ? { method: lucidPasteMethod(), permission: macPaste.permission(), busy: lucidBusy() } : null));
+  ipcMain.handle('openLucidPasteSetup', (e) => { if (!isFrom(e, configWin) || !pasteSetup || lucidBusy()) return false; pasteSetup.open(false); return true; });
   ipcMain.handle('getMacPermissions', (e) => { if (!isFrom(e, configWin)) return null; return macPermissions.status(); });
   ipcMain.handle('requestMacPermission', (e, kind) => { if (!isFrom(e, configWin)) return { ok: false, reason: 'unauthorized' }; return macPermissions.request(String(kind || '')); });
   ipcMain.handle('openMacPrivacyPane', (e, kind) => { if (!isFrom(e, configWin)) return false; return macPermissions.openSettings(String(kind || '')); });

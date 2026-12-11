@@ -45,11 +45,16 @@
   .pick.sel { background:var(--accent); color:var(--accent-fg); }
   .pick.sel:hover:enabled { background:var(--accent); }
   .pick:disabled { opacity:.45; cursor:default; }
-  #closeBtn { font-size:14px; color:var(--dim); padding:4px 6px; border-radius:6px; }
+  #closeBtn { margin-left:auto; font-size:14px; color:var(--dim); padding:4px 6px; border-radius:6px; }
   #closeBtn:hover { color:var(--danger); background:var(--hover); }
 
-  #msg { display:none; font-size:12px; font-weight:600; padding:0 10px 9px; line-height:1.35; }
-  #msg.show { display:block; }
+  #msgRow { display:none; align-items:center; gap:10px; padding:0 10px 9px; }
+  #msgRow.show { display:flex; }
+  #msg { flex:1; min-width:0; font-size:12px; font-weight:600; line-height:1.35; }
+  /* The button a message can carry: what the user can do about it. */
+  #msgBtn { display:none; flex:0 0 auto; font-size:12px; font-weight:600; padding:5px 10px; border-radius:6px;
+    background:var(--accent); color:var(--accent-fg); white-space:nowrap; }
+  #msgBtn.show { display:block; }
   #msg.err { color:var(--danger); }
   #msg.warn { color:var(--warn); }
   #msg.info { color:var(--muted); }
@@ -71,7 +76,7 @@
     <button id="styleBtn" class="pick"></button>
     <button id="closeBtn">&#10005;</button>
   </div>
-  <div id="msg"></div>
+  <div id="msgRow"><div id="msg"></div><button id="msgBtn"></button></div>
 </div>
 <script src="lucidtype-bar.js"></script>
 </body>

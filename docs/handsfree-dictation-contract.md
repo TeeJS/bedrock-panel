@@ -103,6 +103,35 @@ darwin, or when the addon is missing or the method doesn't exist. Each case is l
 - Robot backend: `'unavailable'` when robotjs didn't load. On darwin it also returns
   `'accessibility'` when Accessibility isn't granted.
 
+## Mac pasting: `app/macPaste.js` + `app/lucidtypePasteSetup.js` + `native/mac/keystrokes.m` (owner Mac)
+
+The same rules as LucidType. On a Mac `pasteAtCursor` hands over to `macPaste.paste(text, isCurrent)`.
+- The text always goes on the clipboard first. Nothing retries when the permission changes later.
+- **Not allowed:** no key is pressed. The bar shows `TEXT.pasteNoAccessibility` with a button, and the
+  "Pasting" window plus macOS's own page open by themselves (at most once a minute). Before macOS 27.3, the
+  first time in a run it is macOS's own permission box instead of the page. One action never brings up both:
+  the window has a button for each, and the bar's button opens the page.
+- **macOS 27.3+ "Choose Apps", and this app isn't chosen:** Cmd+V is still tried, then the bar says so
+  (`TEXT.pasteNotListed`) with the same button, at most once a minute per app; in between the bar
+  closes quietly, and the result is `quiet`, never `ok`. Nothing opens by itself.
+- **Clipboard only** (`settings.handsfreePaste`): no key and no permission; the bar says the text is ready.
+- **The add-on won't load:** no key, and the old keystroke code is never used instead; "Clipboard only"
+  still works. The bar's button leads to the window, which offers the download.
+- The window also opens when hands-free is switched on (tray or editor) and macOS would block it, but never
+  while something is being dictated or the bar shows a message: it waits for the end (`lucidBusy`, `offerPasteSetup`). Its buttons and
+  the editor's are off until then too.
+- The choice is the app's, not a page's: `config.settings.handsfreePaste`, changed only in the window and saved
+  right away. A failed save puts the old one back and says so; an editor Save never undoes it
+  (`keepLivePasteMethod`).
+- **The add-on loads but can't answer** (`permission()` throws): that is our fault, so it never counts as macOS
+  saying no and never opens System Settings. The bar says `TEXT.pasteCheckFailed`.
+
+## A button on a bar message
+
+`M.ACTIONS.<name> = { id, label }`. `showThenClose(text, ms, level, action)` or `setMessage(text, level,
+action)` shows it, and the state gains `messageAction`. A click sends `{type:'message-action'}`; the
+controller first discards anything still running, then calls `onMessageAction(id)` in main.
+
 ## Editor + tray (owner OPUS)
 
 - Editor (`app/config.js`, LucidType page box → Hotkeys section):
