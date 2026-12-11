@@ -76,6 +76,13 @@ const TEXT = Object.freeze({
   // Shown as a system notification: the bar itself is what failed to open (room #1534).
   barFailedTitle: "Bedrock Panel: dictation didn't start",
   barFailed: "The recording bar couldn't open, so nothing was recorded. Press the dictation hotkey to try again.",
+  // The hotkey was pressed while the LucidType page was already recording (same title as barFailed).
+  busy: "LucidType is already recording on its page, so hands-free dictation didn't start. Stop that recording, then press the hotkey again.",
+  // The apply hotkey had nothing to do. Shown as a notification: the hotkey fires from any app, so the panel may not be in view.
+  applyTitle: 'Bedrock Panel: LucidType',
+  applyNothing: "There's nothing to apply: the LucidType box is empty.",
+  applyNotReady: "The AI result isn't ready yet. Press the apply hotkey again in a moment.",
+  applyCopyFailed: "Couldn't copy the text to the clipboard. Press the apply hotkey to try again.",
 });
 
 // A button beside a message on the bar, for a message the user can do something about: { id, label }.
@@ -86,7 +93,15 @@ const ACTIONS = Object.freeze({
   pasteFix: Object.freeze({ id: 'paste-setup', label: 'Fix pasting…' }),   // the same window, when the fault is ours
   sttSettings: Object.freeze({ id: 'open-stt-settings', label: 'Open TTS/STT settings' }),   // the editor's TTS/STT tab
   typingAccess: Object.freeze({ id: 'open-typing-access', label: 'Open typing settings' }),   // Linux: Settings → Hardware → Typing
+  // The OS page that lets apps use the microphone (Windows and Mac; MIC_SETTINGS_URL below).
+  micSettings: Object.freeze({ id: 'open-mic-settings', label: 'Open microphone settings' }),
 });
+// Where ACTIONS.micSettings goes. No entry (Linux) = no button: there is no one page to open there.
+const MIC_SETTINGS_URL = Object.freeze({
+  win32: 'ms-settings:privacy-microphone',
+  darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+});
+
 
 // Timings and sizes, copied as-is from LucidType v0.3.0 (#860 [D] items).
 const LIMITS = Object.freeze({
@@ -136,5 +151,5 @@ function validBarPos(p) {
   return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
 }
 
-module.exports = { KEYS, MODES, FINISHES, STYLES, DEFAULTS, TEXT, ACTIONS, LIMITS, BAR,
+module.exports = { KEYS, MODES, FINISHES, STYLES, DEFAULTS, TEXT, ACTIONS, MIC_SETTINGS_URL, LIMITS, BAR,
   isHandsfree, validMode, validFinish, validStyle, modeLabel, cut, validBarPos };

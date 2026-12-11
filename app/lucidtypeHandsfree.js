@@ -77,7 +77,9 @@ function createHandsfree(deps) {
   function start() {
     const s = d.settings();
     if (d.capture.canStartSession && !d.capture.canStartSession()) {
-      log('hands-free: capture is busy (page dictation running?) — not starting'); return;
+      log('hands-free: capture is busy (page dictation running?) — not starting');
+      if (d.onBusy) { try { d.onBusy(); } catch (e) {} }   // was log-only: the press just vanished
+      return;
     }
     gen++;
     parts = []; sttFailed = false; setMessage('');
@@ -123,13 +125,15 @@ function createHandsfree(deps) {
         log('hands-free: ' + text);
         try { d.capture.cancelSession(); } catch (e) {}
         gen++;
-        showThenClose(text, M.LIMITS.AI_FAIL_MS, 'error');
+        // With a button to the OS microphone page where there is one (was: text only).
+        showThenClose(text, M.LIMITS.AI_FAIL_MS, 'error', M.MIC_SETTINGS_URL[d.platform || process.platform] ? M.ACTIONS.micSettings : null);
       },
       onNotice: text => { if (g === gen && phase === 'recording' && !message) { setMessage(text, 'warn'); push(); } },
     });
     if (!started) {
       // Became busy while the bar was opening (page dictation started in between).
       log('hands-free: capture is busy (page dictation running?) — not starting');
+      if (d.onBusy) { try { d.onBusy(); } catch (e) {} }
       phase = 'idle'; parts = []; setMessage('');
       try { d.bar.hide(); } catch (e) {}
       return;

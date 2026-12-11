@@ -32,6 +32,7 @@ function rig(showImpl) {
     paste: () => Promise.resolve({ ok: true }),
     onActive: on => calls.active.push(on),
     onBarFailed: () => { calls.failed++; },
+    onBusy: () => { calls.busy = (calls.busy || 0) + 1; },
     setTimeout: () => 0, clearTimeout: () => {},
   });
   const tick = () => new Promise(r => setImmediate(r));
@@ -100,6 +101,7 @@ test('busy capture is checked before the bar opens', () => {
   r.hf.toggle();
   assert.strictEqual(r.calls.shown, 0);
   assert.strictEqual(r.calls.failed, 0);
+  assert.strictEqual(r.calls.busy, 1, 'the user is told the press did nothing');
 });
 
 // ---- the bar window host, with a fake BrowserWindow ----

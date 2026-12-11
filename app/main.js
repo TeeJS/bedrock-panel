@@ -2702,6 +2702,7 @@ function onLucidMessageAction(id) {
   // The same allowlisted route the page's notice button uses (openSettingsTab), cold or warm.
   else if (id === LTM.ACTIONS.sttSettings.id && !openSettingsTab('ttsstt')) console.log('[lucidtype] could not open Settings → TTS/STT');
   else if (id === LTM.ACTIONS.typingAccess.id && !openSettingsTab('hardware-typing')) console.log('[lucidtype] could not open Settings → Hardware → Typing');
+  else if (id === LTM.ACTIONS.micSettings.id && LTM.MIC_SETTINGS_URL[process.platform]) shell.openExternal(LTM.MIC_SETTINGS_URL[process.platform]).catch(e => console.log('[lucidtype] could not open the microphone settings: ' + e.message));
 }
 // The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
 function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
@@ -2758,6 +2759,7 @@ function setupLucidHandsfree() {
     transform: lucidRunTransform,
     paste: pasteAtCursor,
     onMessageAction: onLucidMessageAction,
+    onBusy: () => notifyUser(LTM.TEXT.barFailedTitle, LTM.TEXT.busy),
     bar,
     // A notification, or an app dialog when one can't be shown (lucidtypeBarNotice.js).
     onBarFailed: require('./lucidtypeBarNotice').createBarFailureNotice({
@@ -2852,20 +2854,23 @@ function toggleLucidDictation() { if (lucidDictation) lucidDictation.toggle(); }
 // fire, and what did it do" -- it used to be silent on everything but a clipboard failure.
 function lucidApply(source) {
   const via = '[lucidtype] apply (' + (source || 'panel') + '): ';
+  // The hotkey fires from any app, so its outcome can't rely on the panel being in view: a hotkey
+  // press that did nothing says why. (The panel's own callers get the {ok:false} result.)
+  const tell = text => { if (source === 'hotkey') notifyUser(LTM.TEXT.applyTitle, text); };
   if (!lucidDictation) { console.log(via + 'not ready'); return { ok: false, error: 'not ready' }; }
   // "Apply text stops recording" (default on): end an in-progress dictation before applying.
   const stopFirst = !!lucidtypeSettings().applyStopsRecording;
   if (stopFirst && lucidDictation.isDictating()) { lucidDictation.stop(); console.log(via + 'stopped dictation first'); }
   const st = lucidDictation.state();
   if (st.review && st.review.active) {
-    if (st.review.status !== 'ready') { console.log(via + 'review open but not ready (' + st.review.status + ')'); return { ok: false, error: 'review not ready' }; }
+    if (st.review.status !== 'ready') { console.log(via + 'review open but not ready (' + st.review.status + ')'); tell(LTM.TEXT.applyNotReady); return { ok: false, error: 'review not ready' }; }
     console.log(via + 'accepted the review proposal (' + String(st.review.proposed || '').length + ' chars)');
     return onLucidReviewRequest('apply', st.review.proposed);
   }
   const text = lucidDictation.currentText();
-  if (!text) { console.log(via + 'nothing to apply (box empty' + (st.dictating ? ', still dictating' : '') + ')'); return { ok: false, error: 'nothing to apply' }; }
+  if (!text) { console.log(via + 'nothing to apply (box empty' + (st.dictating ? ', still dictating' : '') + ')'); tell(LTM.TEXT.applyNothing); return { ok: false, error: 'nothing to apply' }; }
   console.log(via + 'copied ' + text.length + ' chars to the clipboard' + (st.dictating && !stopFirst ? ' (dictation left running: "Apply also stops recording" is off)' : ''));
-  clipboardWrite(text).catch(e => console.log('[lucidtype] clipboard write failed: ' + e.message));
+  clipboardWrite(text).catch(e => { console.log('[lucidtype] clipboard write failed: ' + e.message); notifyUser(LTM.TEXT.applyTitle, LTM.TEXT.applyCopyFailed); });
   return { ok: true };
 }
 function onLucidEditRequest(text) { if (lucidDictation) lucidDictation.setTranscript(text); return { ok: true }; }
