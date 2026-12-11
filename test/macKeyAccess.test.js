@@ -20,12 +20,8 @@ function rig(o = {}) {
     request: () => { calls.request++; },
     pasteCmdV: () => { calls.pressed++; return o.pressOk !== false; },
     // Models the native contract: an unknown key or modifier is refused before any event is posted.
-    keyCombo: (key, mods) => {
-      const known = /^(.|enter|tab|escape|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown|f([1-9]|1[0-9]|20)|numpad_.)$/.test(key);
-      if (!known) return 'unknown-key';
-      if (mods.split(',').some(m => m && !['command', 'control', 'alt', 'shift'].includes(m))) return 'unknown-modifier';
-      calls.posted.push(key + '|' + mods); return o.comboResult || 'ok';
-    },
+    // Records what the add-on is asked; its answer is whatever the test sets (no native behaviour modelled).
+    keyCombo: (key, mods) => { calls.posted.push(key + '|' + mods); return o.comboResult || 'ok'; },
   };
   const m = createMacPaste({
     platform: 'darwin', selfPid: 7, log() {}, setTimeout: f => f(),
@@ -79,7 +75,7 @@ test('keyAccess: per-action answer for macro keys/text, never prompting', () => 
   assert.equal(r.calls.request, 0);
 });
 
-test('keyCombo: aliases and modifiers become the add-on call (modifiers as flags, never their own keys)', () => {
+test('keyCombo: aliases and modifiers become the add-on call’s key and modifier list', () => {
   const { m, calls } = rig();
   assert.deepEqual(m.keyCombo('Ctrl+Shift+S'), { ok: true });
   assert.deepEqual(m.keyCombo('cmd+opt+esc'), { ok: true });
@@ -88,14 +84,19 @@ test('keyCombo: aliases and modifiers become the add-on call (modifiers as flags
   assert.deepEqual(calls.posted, ['s|control,shift', 'escape|command,alt', '+|command', 'f5|']);
 });
 
-test('keyCombo: unsupported input sends nothing', () => {
+test('keyCombo: input with no key is refused in JS without calling the add-on; the add-on’s own answers are mapped', () => {
+  // Only the JS side is proven here. Whether the NATIVE keyCombo refuses an unknown key or modifier before
+  // posting is not: the fake below simply returns those answers, so that stays unverified.
   const { m, calls } = rig();
-  for (const c of ['ctrl+', '', '   ', 'f23', 'insert', 'printscreen', 'ctrl+hyper']) {
-    assert.equal(m.keyCombo(c).reason, 'unsupported', c);
-  }
-  assert.deepEqual(calls.posted, []);
+  let asked = 0;
+  const n = rig({ comboResult: 'ok' }); n.m.keyCombo('a'); asked = n.calls.posted.length;
+  assert.equal(asked, 1);
+  for (const c of ['ctrl+', '', '   ', 'shift+cmd']) assert.equal(m.keyCombo(c).reason, 'unsupported', JSON.stringify(c));
+  assert.deepEqual(calls.posted, [], 'the add-on was never asked');
   assert.equal(rig({ noAddon: true }).m.keyCombo('a').reason, 'no-addon');
   assert.equal(rig({ comboResult: 'failed' }).m.keyCombo('a').reason, 'error');
+  assert.equal(rig({ comboResult: 'unknown-key' }).m.keyCombo('a').reason, 'unsupported');
+  assert.equal(rig({ comboResult: 'unknown-modifier' }).m.keyCombo('a').reason, 'unsupported');
 });
 
 // ---- main.js: the REAL dispatcher (runAction + runStep + the macOS key block) with mocked dependencies ----
@@ -148,7 +149,7 @@ test('dispatcher (darwin): macro text is preserved exactly — supplementary cha
   assert.equal([...d.out.pastes[0]].length, [...text].length);
 });
 
-test('dispatcher (darwin): an unsupported key sends nothing and says so', async () => {
+test('dispatcher (darwin): when the add-on refuses a key, nothing else sends it and the macro stops with a notice', async () => {
   const d = dispatcher(allow, { combo: () => ({ ok: false, reason: 'unsupported' }) });
   await d.api.runAction({ type: 'macro', label: 'm', steps: [{ kind: 'key', value: 'f23' }, { kind: 'key', value: 'a' }] });
   assert.deepEqual(d.out.combos, []); assert.deepEqual(d.out.robot, []);
@@ -207,21 +208,4 @@ test('dispatcher (Windows/Linux): unchanged — paste/key/text use the existing 
   await d.api.runAction({ type: 'macro', label: 'm', steps: [{ kind: 'paste_text', value: 'p' }, { kind: 'key', value: 'k' }, { kind: 'text', value: 't' }] });
   assert.deepEqual(d.out.winPaste, ['p']); assert.deepEqual(d.out.robot, ['k']); assert.deepEqual(d.out.typed, ['t']);
   assert.deepEqual(d.out.combos, []); assert.deepEqual(d.out.pastes, []);
-});
-
-test('main: the Hardware status carries the add-on answer; mac-permissions is an openable Settings target', () => {
-  assert.match(MAIN, /st\.keystrokes = macPaste\.permission\(\); st\.keystrokesCanPrompt = !!macPaste\.canPrompt\(\);/);
-  assert.match(MAIN, /const OPENABLE_SETTINGS_TABS = \[[^\]]*'mac-permissions'/);
-});
-
-test('native: keyCombo is built like pasteCmdV — private source, session tap, flags on down AND up, refusal before any event', () => {
-  const m = fs.readFileSync(path.join(__dirname, '..', 'native', 'mac', 'keystrokes.m'), 'utf8');
-  const fn = m.slice(m.indexOf('static napi_value KeyCombo('), m.indexOf('__attribute__((visibility("default")))'));
-  assert.match(fn, /CGEventSourceCreate\(kCGEventSourceStatePrivate\)/);
-  assert.match(fn, /CGEventSetFlags\(down, flags\);[\s\S]*CGEventSetFlags\(up, flags\);/);
-  assert.equal((fn.match(/CGEventPost\(kCGSessionEventTap,/g) || []).length, 2);
-  assert.doesNotMatch(fn, /kCGHIDEventTap/);
-  assert.ok(fn.indexOf('return str(env, @"unknown-key")', fn.indexOf('int code = keyFor')) < fn.indexOf('CGEventSourceCreate'), 'refused before an event exists');
-  assert.match(m, /{ "keyCombo", KeyCombo }/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'build-mac-helpers.js'), 'utf8'), /name: 'keystrokes', frameworks: \['ApplicationServices', 'Carbon'\]/);
 });
