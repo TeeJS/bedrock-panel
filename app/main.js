@@ -2620,12 +2620,19 @@ function setupLucidHandsfree() {
     transform: lucidRunTransform,
     paste: pasteAtCursor,
     bar,
-    onBarFailed: () => {
-      if (notifyUser(LTM.TEXT.barFailedTitle, LTM.TEXT.barFailed)) return;
-      // No system notifications here: the tray tooltip is the one place left to say it.
-      console.log('[lucidtype] could not show the bar-failure notice; using the tray tooltip');
-      try { if (tray) tray.setToolTip('Bedrock Panel — ' + LTM.TEXT.barFailed); } catch (e) {}
-    },
+    // A notification, or an app dialog when one can't be shown (lucidtypeBarNotice.js).
+    onBarFailed: require('./lucidtypeBarNotice').createBarFailureNotice({
+      notify: onFailed => {
+        if (!Notification.isSupported()) return false;
+        const n = new Notification({ title: LTM.TEXT.barFailedTitle, body: LTM.TEXT.barFailed, silent: true });
+        n.on('failed', (_e, err) => onFailed(String(err)));   // Windows reports a toast it couldn't show
+        n.show();
+        return true;
+      },
+      showDialog: () => dialog.showMessageBox({ type: 'warning', title: 'Bedrock Panel',
+        message: LTM.TEXT.barFailedTitle, detail: LTM.TEXT.barFailed, buttons: ['OK'], noLink: true }),
+      log: msg => console.log('[lucidtype] ' + msg),
+    }),
     look: () => effectiveTheme(lucidtypeGrid()),
     onActive: on => setLucidTrayRecording(on),
     log: msg => console.log('[lucidtype] ' + msg),

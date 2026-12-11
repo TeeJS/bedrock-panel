@@ -184,3 +184,58 @@ test('bar host: an aborted navigation (-3) is not a failure', async () => {
   r.wins[0].handlers['did-finish-load']();
   assert.strictEqual(await p, true);
 });
+
+// ---- the notice: a notification, else a visible app dialog (room #1559) ----
+const { createBarFailureNotice } = require('../app/lucidtypeBarNotice');
+
+function noticeRig(notifyImpl) {
+  const calls = { notified: 0, dialogs: 0 };
+  let closeDialog = null, failLater = null;
+  const fire = createBarFailureNotice({
+    notify: onFailed => { calls.notified++; failLater = onFailed; return notifyImpl(); },
+    showDialog: () => { calls.dialogs++; return new Promise(res => { closeDialog = res; }); },
+  });
+  return { fire, calls, close: async () => { closeDialog(); await new Promise(r => setImmediate(r)); }, failLater: r => failLater(r) };
+}
+
+test('notice: a notification that shows needs no dialog', () => {
+  const r = noticeRig(() => true);
+  r.fire();
+  assert.strictEqual(r.calls.notified, 1);
+  assert.strictEqual(r.calls.dialogs, 0);
+});
+
+test('notice: notifications unsupported -> a dialog', () => {
+  const r = noticeRig(() => false);
+  r.fire();
+  assert.strictEqual(r.calls.dialogs, 1);
+});
+
+test('notice: building the notification throws -> a dialog', () => {
+  const r = noticeRig(() => { throw new Error('no toast'); });
+  r.fire();
+  assert.strictEqual(r.calls.dialogs, 1);
+});
+
+test('notice: the OS reports the notification failed -> a dialog', () => {
+  const r = noticeRig(() => true);
+  r.fire();
+  assert.strictEqual(r.calls.dialogs, 0);
+  r.failLater('toast blocked');
+  assert.strictEqual(r.calls.dialogs, 1);
+});
+
+test('notice: repeated failures while the dialog is up do not stack dialogs; after closing, a new one can show', async () => {
+  const r = noticeRig(() => false);
+  r.fire(); r.fire(); r.fire();
+  assert.strictEqual(r.calls.dialogs, 1);
+  await r.close();
+  r.fire();
+  assert.strictEqual(r.calls.dialogs, 2);
+});
+
+test('the notice text says nothing was recorded and that pressing the hotkey again retries', () => {
+  const M = require('../app/lucidtypeModes');
+  assert.match(M.TEXT.barFailed, /nothing was recorded/);
+  assert.match(M.TEXT.barFailed, /Press the dictation hotkey to try again/);
+});
