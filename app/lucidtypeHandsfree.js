@@ -125,7 +125,8 @@ function createHandsfree(deps) {
         log('hands-free: ' + text);
         try { d.capture.cancelSession(); } catch (e) {}
         gen++;
-        showThenClose(text, M.LIMITS.AI_FAIL_MS, 'error');
+        // With a button to the OS microphone page where there is one (was: text only).
+        showThenClose(text, M.LIMITS.AI_FAIL_MS, 'error', M.MIC_SETTINGS_URL[d.platform || process.platform] ? M.ACTIONS.micSettings : null);
       },
       onNotice: text => { if (g === gen && phase === 'recording' && !message) { setMessage(text, 'warn'); push(); } },
     });

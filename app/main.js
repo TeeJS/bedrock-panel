@@ -2702,6 +2702,7 @@ function onLucidMessageAction(id) {
   // The same allowlisted route the page's notice button uses (openSettingsTab), cold or warm.
   else if (id === LTM.ACTIONS.sttSettings.id && !openSettingsTab('ttsstt')) console.log('[lucidtype] could not open Settings → TTS/STT');
   else if (id === LTM.ACTIONS.typingAccess.id && !openSettingsTab('hardware-typing')) console.log('[lucidtype] could not open Settings → Hardware → Typing');
+  else if (id === LTM.ACTIONS.micSettings.id && LTM.MIC_SETTINGS_URL[process.platform]) shell.openExternal(LTM.MIC_SETTINGS_URL[process.platform]).catch(e => console.log('[lucidtype] could not open the microphone settings: ' + e.message));
 }
 // The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
 function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
