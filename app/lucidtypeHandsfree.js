@@ -77,7 +77,9 @@ function createHandsfree(deps) {
   function start() {
     const s = d.settings();
     if (d.capture.canStartSession && !d.capture.canStartSession()) {
-      log('hands-free: capture is busy (page dictation running?) — not starting'); return;
+      log('hands-free: capture is busy (page dictation running?) — not starting');
+      if (d.onBusy) { try { d.onBusy(); } catch (e) {} }   // was log-only: the press just vanished
+      return;
     }
     gen++;
     parts = []; sttFailed = false; setMessage('');
@@ -130,6 +132,7 @@ function createHandsfree(deps) {
     if (!started) {
       // Became busy while the bar was opening (page dictation started in between).
       log('hands-free: capture is busy (page dictation running?) — not starting');
+      if (d.onBusy) { try { d.onBusy(); } catch (e) {} }
       phase = 'idle'; parts = []; setMessage('');
       try { d.bar.hide(); } catch (e) {}
       return;

@@ -76,6 +76,13 @@ const TEXT = Object.freeze({
   // Shown as a system notification: the bar itself is what failed to open (room #1534).
   barFailedTitle: "Bedrock Panel: dictation didn't start",
   barFailed: "The recording bar couldn't open, so nothing was recorded. Press the dictation hotkey to try again.",
+  // The hotkey was pressed while the LucidType page was already recording (same title as barFailed).
+  busy: "LucidType is already recording on its page, so hands-free dictation didn't start. Stop that recording, then press the hotkey again.",
+  // The apply hotkey had nothing to do. Shown as a notification: the hotkey fires from any app, so the panel may not be in view.
+  applyTitle: 'Bedrock Panel: LucidType',
+  applyNothing: "There's nothing to apply: the LucidType box is empty.",
+  applyNotReady: "The AI result isn't ready yet. Press the apply hotkey again in a moment.",
+  applyCopyFailed: "Couldn't copy the text to the clipboard. Press the apply hotkey to try again.",
 });
 
 // A button beside a message on the bar, for a message the user can do something about: { id, label }.
