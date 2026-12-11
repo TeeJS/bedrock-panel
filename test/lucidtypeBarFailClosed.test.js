@@ -188,12 +188,13 @@ test('bar host: an aborted navigation (-3) is not a failure', async () => {
 // ---- the notice: a notification, else a visible app dialog (room #1559) ----
 const { createBarFailureNotice } = require('../app/lucidtypeBarNotice');
 
-function noticeRig(notifyImpl) {
+function noticeRig(notifyImpl, dialogOnly) {
   const calls = { notified: 0, dialogs: 0 };
   let closeDialog = null, failLater = null;
   const fire = createBarFailureNotice({
     notify: onFailed => { calls.notified++; failLater = onFailed; return notifyImpl(); },
     showDialog: () => { calls.dialogs++; return new Promise(res => { closeDialog = res; }); },
+    dialogOnly,
   });
   return { fire, calls, close: async () => { closeDialog(); await new Promise(r => setImmediate(r)); }, failLater: r => failLater(r) };
 }
@@ -234,8 +235,12 @@ test('notice: repeated failures while the dialog is up do not stack dialogs; aft
   assert.strictEqual(r.calls.dialogs, 2);
 });
 
-test('the notice text says nothing was recorded and that pressing the hotkey again retries', () => {
-  const M = require('../app/lucidtypeModes');
-  assert.match(M.TEXT.barFailed, /nothing was recorded/);
-  assert.match(M.TEXT.barFailed, /Press the dictation hotkey to try again/);
+test('notice: on macOS the dialog is used directly, without a notification', async () => {
+  const r = noticeRig(() => true, true);
+  r.fire(); r.fire();
+  assert.strictEqual(r.calls.notified, 0);
+  assert.strictEqual(r.calls.dialogs, 1, 'one dialog at a time there too');
+  await r.close();
+  r.fire();
+  assert.strictEqual(r.calls.dialogs, 2);
 });

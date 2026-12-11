@@ -15,6 +15,8 @@
 //   showDialog()     -> Promise that settles when the user closes the dialog
 //   (main.js binds both to the same title and text, from lucidtypeModes TEXT)
 //   log(msg)
+//   dialogOnly    -> true on macOS: a notification the user has turned off is accepted silently there
+//                    (no 'failed' event), so the dialog is the only reliable way to be seen
 // }
 
 function createBarFailureNotice(deps) {
@@ -31,6 +33,7 @@ function createBarFailureNotice(deps) {
   }
 
   return function barFailed() {
+    if (deps.dialogOnly) return dialogFallback('dialog only on this platform');
     let handed = false;
     try {
       handed = deps.notify(reason => dialogFallback('notification failed: ' + reason)) === true;

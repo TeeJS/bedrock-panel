@@ -2632,6 +2632,7 @@ function setupLucidHandsfree() {
       showDialog: () => dialog.showMessageBox({ type: 'warning', title: 'Bedrock Panel',
         message: LTM.TEXT.barFailedTitle, detail: LTM.TEXT.barFailed, buttons: ['OK'], noLink: true }),
       log: msg => console.log('[lucidtype] ' + msg),
+      dialogOnly: process.platform === 'darwin',
     }),
     look: () => effectiveTheme(lucidtypeGrid()),
     onActive: on => setLucidTrayRecording(on),
