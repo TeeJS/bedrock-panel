@@ -10,13 +10,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const { createMacPaste } = require('../app/macPaste');
 
 const HARNESS = process.env.BEDROCK_KEYSTROKES_HARNESS || path.join(__dirname, 'native', 'out', 'keystrokes-harness.node');
 const ready = process.platform === 'darwin' && fs.existsSync(HARNESS);
 const skip = ready ? false : 'needs macOS and the built harness (node test/native/build-keystrokes-harness.js)';
-const h = ready ? require(HARNESS) : null;
+// SAFETY ORDER: the built file's imports are inspected BEFORE it is loaded (native/harnessPreflight.js),
+// for the default path and a BEDROCK_KEYSTROKES_HARNESS override alike. A refused file is never
+// require()d, and every native test below then fails (not skips).
+const { loadHarness, preflight, FORBIDDEN } = require('./native/harnessPreflight');
+const loaded = ready ? loadHarness(HARNESS) : {};
+const unsafe = loaded.refused || null;
+const h = loaded.module || null;
 
 // Carbon's kVK_* values (HIToolbox/Events.h), written out independently of the native table they check.
 const VK = { A: 0x00, S: 0x01, D: 0x02, Z: 0x06, C: 0x08, V: 0x09, Q: 0x0C, W: 0x0D, T: 0x11, ONE: 0x12, EQUAL: 0x18, MINUS: 0x1B, SLASH: 0x2C,
@@ -31,6 +36,7 @@ const F = { shift: 0x20000, control: 0x40000, alt: 0x80000, command: 0x100000 };
 const PRIVATE = -1, SESSION_TAP = 1;
 
 function run(config, fn) {
+  if (unsafe) throw new Error(unsafe);
   h.__configure(config || 'layout=us');
   h.__reset();
   const result = fn();
@@ -68,14 +74,25 @@ function assertNothingSent(r) {
   assertBalanced(r);
 }
 
-test('harness safety: only the intended exports, and no real event / TCC / workspace / layout symbol imported', { skip }, () => {
+test('preflight (runs everywhere, loads nothing): a forbidden import, an nm failure or an empty listing refuses the file', () => {
+  let loads = 0;
+  const load = () => { loads++; return {}; };
+  const clean = ['U _napi_create_function', 'U _CFRelease', 'U _objc_msgSend'].join('\n');
+  for (const sym of FORBIDDEN) {
+    const r = loadHarness('x.node', { nm: () => clean + '\n                 U ' + sym + '\n', load });
+    assert.ok(r.refused && r.refused.includes(sym), sym);
+  }
+  assert.match(loadHarness('x.node', { nm: () => { throw new Error('nm missing'); }, load }).refused, /could not inspect/);
+  assert.match(loadHarness('x.node', { nm: () => '', load }).refused, /no imports/);
+  assert.equal(loads, 0, 'nothing was loaded');
+  assert.deepEqual(preflight('x.node', () => clean), { ok: true });
+  assert.ok(loadHarness('x.node', { nm: () => clean, load }).module);
+  assert.equal(loads, 1, 'a clean file is loaded, once');
+});
+
+test('harness safety: the built file passed the preflight before loading, and exports only the intended functions', { skip }, () => {
+  assert.equal(unsafe, null, unsafe || '');
   assert.deepEqual(Object.keys(h).sort(), ['__configure', '__log', '__reset', 'keyCombo', 'pasteCmdV']);
-  const undef = execFileSync('/usr/bin/nm', ['-u', HARNESS], { encoding: 'utf8' }).split('\n').map(s => s.trim()).filter(Boolean);
-  const forbidden = ['_CGEventPost', '_CGEventCreateKeyboardEvent', '_CGEventSourceCreate', '_CGEventSetFlags',
-    '_TISCopyCurrentASCIICapableKeyboardInputSource', '_TISGetInputSourceProperty', '_UCKeyTranslate', '_LMGetKbdType',
-    '_AXIsProcessTrustedWithOptions', '_CGPreflightPostEventAccess', '_CGRequestPostEventAccess', '_IOHIDPostEvent',
-    '_OBJC_CLASS_$_NSWorkspace', '_CGEventCreate', '_CGEventPostToPid', '_CGEventPostToPSN'];
-  assert.deepEqual(undef.filter(s => forbidden.includes(s)), [], 'the harness must not import any of these');
 });
 
 test('combo through the real JS parse: modifiers become flags on BOTH events, never their own key events', { skip }, () => {

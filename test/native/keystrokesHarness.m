@@ -10,7 +10,7 @@
 //              TISCopyCurrentASCIICapableKeyboardInputSource, TISGetInputSourceProperty, CFDataGetBytePtr,
 //              UCKeyTranslate, LMGetKbdType, CFRelease (fake objects recorded; anything else is passed to
 //              the real CFRelease)
-//   tripwires (record + do nothing; any hit fails the test): AXIsProcessTrustedWithOptions,
+//   tripwires (print and abort(): any hit ends the run with a failure): AXIsProcessTrustedWithOptions,
 //              CGPreflightPostEventAccess, CGRequestPostEventAccess
 // EXPORTS: only keyCombo, pasteCmdV and the controls __configure / __reset / __log. The production
 // module's register function is made static and unused, so permission, canPrompt, canControl, frontmost
@@ -42,6 +42,8 @@
 extern void CFRelease(CFTypeRef cf);
 extern const UInt8 *CFDataGetBytePtr(CFDataRef theData);
 extern napi_status napi_throw_error(napi_env, const char *, const char *);
+
+static void kh_tripwire(const char *what);
 
 // ---- fake objects: addresses inside this pool are ours; nothing else is ----
 enum { KH_SOURCE = 1, KH_EVENT, KH_TIS, KH_DATA };
@@ -131,9 +133,16 @@ OSStatus kh_UCKeyTranslate(const UCKeyboardLayout *layout, UInt16 code, UInt16 a
   for (size_t i = 0; i < n; i++) if (t[i].code == code) { chars[0] = t[i].ch; *len = 1; break; }
   return noErr;
 }
-Boolean kh_AXIsProcessTrustedWithOptions(CFDictionaryRef o) { rec(@{ @"call": @"TRIPWIRE AXIsProcessTrustedWithOptions" }); return false; }
-bool kh_CGPreflightPostEventAccess(void) { rec(@{ @"call": @"TRIPWIRE CGPreflightPostEventAccess" }); return false; }
-bool kh_CGRequestPostEventAccess(void) { rec(@{ @"call": @"TRIPWIRE CGRequestPostEventAccess" }); return false; }
+Boolean kh_AXIsProcessTrustedWithOptions(CFDictionaryRef o) { kh_tripwire("AXIsProcessTrustedWithOptions"); return false; }
+bool kh_CGPreflightPostEventAccess(void) { kh_tripwire("CGPreflightPostEventAccess"); return false; }
+bool kh_CGRequestPostEventAccess(void) { kh_tripwire("CGRequestPostEventAccess"); return false; }
+
+// A tripwire is a call the key path must never make. It ends the whole process at once (non-zero
+// exit), so the test run fails even if no assertion looks at the log.
+static void kh_tripwire(const char *what) {
+  fprintf(stderr, "keystrokes harness TRIPWIRE: %s was called\n", what);
+  abort();
+}
 
 // ---- controls ----
 static napi_value Reset(napi_env env, napi_callback_info info) {
