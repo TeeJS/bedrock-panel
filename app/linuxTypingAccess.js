@@ -42,11 +42,13 @@ function createTypingAccess(options) {
       if (!s.fixAvailable) return Promise.resolve({ ok: false, status: 'unavailable', message: 'This install has no typing-access fix.' });
       return fix.run();
     },
-    /** Try the keyboard again without privileges (e.g. after the rule was installed by hand). */
+    /** Look at the keyboard again without privileges. Changes no permissions. Only a BLOCKED keyboard is
+     *  restarted: restarting one that is still starting would keep it from ever becoming ready. */
     recheck() {
       const s = status();
       if (s.fixRunning) return { started: false, status: 'busy' };
       if (s.keyboard === 'ready') return { started: false, status: 'ready' };
+      if (s.keyboard === 'starting') return { started: false, status: 'checking' };
       input.reset();
       input.warmUp();
       return { started: true };

@@ -63,7 +63,24 @@ test('recheck: resets and restarts the keyboard only when it is blocked and no f
   assert.strictEqual(createTypingAccess({ input: busy, fix: { running: () => true }, exists: allExist }).recheck().status, 'busy');
   const ready = fakeInput({ ready: true });
   assert.strictEqual(createTypingAccess({ input: ready, fix: { running: () => false }, exists: allExist }).recheck().status, 'ready');
-  assert.deepStrictEqual(busy.s.calls.concat(ready.s.calls), []);
+  const starting = fakeInput();
+  assert.deepStrictEqual(createTypingAccess({ input: starting, fix: { running: () => false }, exists: allExist }).recheck(), { started: false, status: 'checking' });
+  assert.deepStrictEqual(busy.s.calls.concat(ready.s.calls, starting.s.calls), []);
+});
+
+test('recheck: repeated clicks while the keyboard starts cannot keep it from becoming ready', () => {
+  // A helper that becomes ready after 3 status looks unless restarted (a restart starts the count again).
+  const input = fakeInput({ failed: 'permission denied' });
+  let looks = 0;
+  input.warmUp = () => { input.s.calls.push('warmUp'); looks = 0; };
+  input.isReady = () => { if (!input.s.failed && ++looks >= 3) input.s.ready = true; return input.s.ready; };
+  const ta = createTypingAccess({ input, fix: { running: () => false }, exists: allExist });
+  assert.deepStrictEqual(ta.recheck(), { started: true });          // blocked → one restart
+  const results = [];
+  for (let i = 0; i < 5; i++) results.push(ta.recheck().status);   // clicked again and again
+  assert.deepStrictEqual(input.s.calls, ['reset', 'warmUp'], 'restarted once, never again while starting');
+  assert.strictEqual(results[results.length - 1], 'ready');
+  assert.ok(results.slice(0, -1).every(r => r === 'checking' || r === 'ready'), results);
 });
 
 // ---- through the REAL linuxDeviceFix with a fake pkexec process ----

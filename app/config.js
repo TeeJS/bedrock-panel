@@ -6427,11 +6427,11 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           : t.keyboard === "blocked" ? "Virtual keyboard not available — paste, macros and media keys can't type" : "Checking the virtual keyboard…";
         let html = `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">${line}</span>${pill}</div>`;
         if (t.keyboard === "blocked" && t.failure) html += `<p class="hint">Reason: ${esc(t.failure)}</p>`;
-        if (busy) html += `<div class="row"><button id="sTypingFix" disabled>Waiting for the administrator password…</button></div>`
-          + `<p class="hint">Enter the password in the system dialog, or cancel it there.</p>`;
+        if (busy) html += `<div class="row"><button id="sTypingFix" disabled>Repair in progress…</button></div>`
+          + `<p class="hint">If an authentication dialog appears, complete or cancel it there.</p>`;
         else if (t.keyboard === "blocked" && t.fixAvailable) html += `<div class="row"><button id="sTypingFix">Fix typing access</button></div>`
           + `<p class="hint">Asks for an administrator password, then checks that the virtual keyboard works. Text that couldn't be pasted stays on the clipboard; nothing is typed again.</p>`;
-        else if (t.keyboard === "blocked") html += `<p class="hint">This install has no built-in typing fix (the .deb package includes one). <code>docs/linux.md</code> → “Macros, media keys, and typed text” has the manual steps. Afterwards:</p>`
+        else if (t.keyboard === "blocked") html += `<p class="hint">Automatic repair is not available in this install. Check again looks at the virtual keyboard once more; it does not change any permissions.</p>`
           + `<div class="row"><button id="sTypingRecheck">Check again</button></div>`;
         const r = linuxTyping.result;
         if (r && !busy) html += `<p class="hint" style="color:${r.ok ? "#7fb59a" : "#e88"}">${esc(r.message || "")}</p>`;
