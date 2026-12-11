@@ -31,6 +31,7 @@
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }   /* never taller than the 56px header */
   #status.warn { color:var(--warn); }      /* dictation notices: why no text is appearing */
   #status.error { color:var(--danger); }
+  #btnNoticeAction { border:2px solid var(--danger); }   /* sits right after the red notice it fixes */
   #btnNoticeAction.hidden { display:none; }   /* a notice's fix: opens the exact setting on the desktop */
   #spacer { flex:1; }
   /* recording indicator — upper right */
@@ -46,7 +47,7 @@
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
 
   /* header buttons (right of the logo) — filled to the header height for readability */
-  #btnClear, #btnShowOrig, #btnDictate, #btnAppend { height:52px; padding:0 24px; border-radius:12px; background:var(--surf); color:var(--fg); font-size:19px; font-weight:700;
+  #btnClear, #btnShowOrig, #btnDictate, #btnAppend, #btnNoticeAction { height:52px; padding:0 24px; border-radius:12px; background:var(--surf); color:var(--fg); font-size:19px; font-weight:700;
     flex:0 0 auto; white-space:nowrap; }   /* a long status notice wraps instead of squeezing these */
   #btnShowOrig { display:none; background:var(--accent); color:var(--accent-fg,#04121f); }
   #btnDictate { background:var(--accent); color:var(--accent-fg,#04121f); }        /* Start Dictating (green) */
