@@ -72,11 +72,13 @@ function wavHeader(dataBytes) {
  *   recorderUrl()            -> served URL for the recorder page (e.g. http://127.0.0.1:PORT/recorder)
  *   preloadPath              -> absolute path to recorder-preload.js
  *   setupRecorderSession(s)  -> main attaches permission + loopback handlers to the recorder session
- *   resolveSettings()        -> { meetingFolder, micDevice, echoGate, silenceStopMin }
+ *   resolveSettings()        -> { meetingFolder, micDevice, roomMicDevice, echoGate, silenceStopMin }
  *   defaultFolder()          -> fallback folder when meetingFolder is empty
  *   callAudio                -> optional callAudio.js instance: adds call audio played on a non-default
  *                               device and watches that the other people are being recorded
  *   onRemoteMissing(name)    -> optional; the finished recording has the user but not the others
+ *   onRoomRecording(event, detail) -> optional; an in-room recording 'started' (detail = the mic), 'stopped'
+ *                               by itself (detail = reason) or 'failed' (detail = message)
  *   onState(state)           -> optional; called whenever recording state changes
  *   onRecordingComplete(name) -> optional; the WAV is closed and header-patched
  *   onRecordingDiscarded(name) -> optional; the recording captured no audio and its WAV was deleted
@@ -96,6 +98,7 @@ function createMeetingRecorder(deps) {
   let filePath = null;
   let triggerApp = null;       // which allowlisted app auto-started this, or null for manual
   let micLabel = '';
+  let inRoom = false;          // this recording is one mic hearing a whole room, written to both channels
   let lastError = '';          // why the last start/recording failed; cleared by the next good start
 
   // WAV write state.
@@ -144,7 +147,7 @@ function createMeetingRecorder(deps) {
   function onReady() {
     ready = true;
     log('recorder window ready');
-    if (pendingStart) { const p = pendingStart; pendingStart = null; doStart(p.reason, p.app); }
+    if (pendingStart) { const p = pendingStart; pendingStart = null; doStart(p.reason, p.app, p.room); }
   }
 
   function onPcm(buf, meta) {
@@ -174,16 +177,21 @@ function createMeetingRecorder(deps) {
 
   function onEnded() { if (recording) stop('source-ended'); }
   function onError(message) { log('recorder error: ' + message); if (recording) stop('error'); }
+  function roomEvent(event, detail) { try { if (deps.onRoomRecording) deps.onRoomRecording(event, detail); } catch (e) {} }
   function onRecorderState(state, detail) {
+    if (state === 'recording' && recording && inRoom) { capture.device = detail; log('in-room recording with ' + detail); roomEvent('started', detail); }
+    if (state === 'error' && recording && inRoom) { lastError = String(detail || 'Could not open the microphone'); roomEvent('failed', lastError); }
     if (state === 'error') { log('recorder capture failed: ' + detail); if (recording) finalizeFile('capture-failed'); }
   }
 
   // ---- start / stop ----
-  function start(reason, app) {
-    if (recording) return getState();
+  // room: record the room through this computer's own mic. Asked for during a call recording, it takes over.
+  function start(reason, app, room) {
+    if (recording && (!room || inRoom)) return getState();
+    if (recording) stop('in-room');
     ensureWindow();
-    if (!ready) { pendingStart = { reason: reason, app: app || null }; return getState(); }
-    return doStart(reason, app);
+    if (!ready) { pendingStart = { reason: reason, app: app || null, room: !!room }; return getState(); }
+    return doStart(reason, app, room);
   }
 
   // The recording folder is often a network share. It can be unreachable at start (laptop off the
@@ -199,6 +207,7 @@ function createMeetingRecorder(deps) {
       return;
     }
     const bytes = dataBytes;
+    const wasRoom = inRoom;
     endCallAudio();
     sendCmd({ type: 'stop' });
     recording = false;
@@ -221,10 +230,11 @@ function createMeetingRecorder(deps) {
       lastError = 'Recording stopped: lost the recording folder ' + path.dirname(file);
       log('recording aborted (' + code + ') after ' + bytes + ' data bytes, file may be incomplete -> ' + file);
     }
+    if (wasRoom) roomEvent('failed', lastError);
     emitState();
   }
 
-  function doStart(reason, app) {
+  function doStart(reason, app, room) {
     const s = (deps.resolveSettings && deps.resolveSettings()) || {};
     const folder = (s.meetingFolder && String(s.meetingFolder).trim()) || (deps.defaultFolder && deps.defaultFolder()) || '.';
     try { fs.mkdirSync(folder, { recursive: true }); } catch (e) {
@@ -258,6 +268,7 @@ function createMeetingRecorder(deps) {
 
     lastError = '';
     recording = true;
+    inRoom = !!room;
     startedAt = now.getTime();
     triggerApp = app || null;
     lastLoudAt = now.getTime();
@@ -272,14 +283,15 @@ function createMeetingRecorder(deps) {
       app: app || null,
       reason: reason || 'manual',
     };
+    if (inRoom) { capture.device = ''; capture.in_room = true; }   // device: filled in once the mic is open
     try {
       fs.writeFileSync(filePath.replace(/\.wav$/i, '') + '.capture.json', JSON.stringify(capture, null, 2));
     } catch (e) { log('capture sidecar write error: ' + e.message); }
 
     captureSession++;
     warnedStaleSession = false;
-    sendCmd({ type: 'start', mic: micLabel, echoGate: !!s.echoGate, sampleRate: SAMPLE_RATE, session: captureSession });
-    if (callAudio) { try { callAudio.start({ apps: s.recordApps, app: triggerApp, warnMin: s.remoteWarnMin }); } catch (e) { log('call audio error: ' + e.message); } }
+    sendCmd({ type: 'start', mic: inRoom ? (s.roomMicDevice || '') : micLabel, room: inRoom, echoGate: !!s.echoGate, sampleRate: SAMPLE_RATE, session: captureSession });
+    if (callAudio && !inRoom) { try { callAudio.start({ apps: s.recordApps, app: triggerApp, warnMin: s.remoteWarnMin }); } catch (e) { log('call audio error: ' + e.message); } }
     log('recording started (' + (reason || 'manual') + (app ? ', app=' + app : '') + ') -> ' + filePath);
     emitState();
     return getState();
@@ -301,7 +313,8 @@ function createMeetingRecorder(deps) {
     recording = false;
     const done = filePath;
     const remote = endCallAudio();
-    const sidecar = remote && Object.assign({}, capture, { remote_audio: remote });
+    const sidecar = inRoom ? capture : remote && Object.assign({}, capture, { remote_audio: remote });
+    if (inRoom && !['manual', 'dispose', 'capture-failed'].includes(reason)) roomEvent('stopped', reason);
     if (stream) {
       const closing = stream;
       const bytes = dataBytes;
@@ -365,6 +378,7 @@ function createMeetingRecorder(deps) {
 
   function setMic(label) {
     micLabel = label || '';
+    if (recording && inRoom) return getState();   // the call mic; the room keeps its own
     // Live device change mid-recording; harmless when idle (page keeps it for next start).
     sendCmd({ type: 'setMic', mic: micLabel });
     // A live mic change reopens the system-audio capture too, on whatever the default output is now.
@@ -379,6 +393,7 @@ function createMeetingRecorder(deps) {
       durationMs: recording && startedAt ? (Date.now() - startedAt) : 0,
       file: filePath ? path.basename(filePath) : null,
       app: triggerApp,
+      inRoom: recording && inRoom,
       mic: micLabel,
       error: lastError,
       remoteWarning: recording && callAudio ? callAudio.warning() : '',

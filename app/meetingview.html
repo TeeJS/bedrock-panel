@@ -40,12 +40,12 @@
   #batchStatus { font-size:20px; color:var(--fg); font-weight:700; white-space:nowrap; max-width:420px; overflow:hidden; text-overflow:ellipsis; }
   #batchStatus:empty { display:none; }
   #batchStatus.err { color:var(--danger); }
-  #recHost { display:flex; }
+  #recHost { display:flex; gap:20px; }
   /* Live warning: the call's audio is missing from the recording. */
   #remoteWarn { flex:0 0 auto; padding:8px 20px; border-radius:11px; background:var(--danger); color:#1a0505; font-size:22px; font-weight:800;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #remoteWarn:empty { display:none; }
-  #recToggle { display:flex; align-items:center; gap:12px; height:48px; padding:0 22px; border-radius:11px;
+  #recToggle, #roomToggle { display:flex; align-items:center; gap:12px; height:48px; padding:0 22px; border-radius:11px;
     background:var(--surf); color:var(--fg); font-size:18px; font-weight:700; }
   .topBtn { height:48px; padding:0 22px; border-radius:11px; background:var(--surf); color:var(--fg);
     font-size:18px; font-weight:700; }
@@ -55,7 +55,7 @@
   #btnSlidePanel, #btnHlPanel { display:none; }
   body.slides #btnSlidePanel { display:block; }
   body.hlon #btnHlPanel { display:block; }
-  #recToggle .dot { width:14px; height:14px; border-radius:50%; background:var(--danger); }
+  #recToggle .dot, #roomToggle .dot { width:14px; height:14px; border-radius:50%; background:var(--danger); }
   #pill { display:flex; align-items:center; gap:16px; height:48px; padding:0 10px 0 20px; border-radius:11px; background:var(--danger-tint); }
   #pill .dot { width:14px; height:14px; border-radius:50%; background:var(--danger); animation:pulse 1.4s infinite; }
   #pill .txt { font-size:18px; font-weight:700; }
@@ -216,6 +216,9 @@
   #recFile { font-size:13px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #recStopBig { height:88px; border-radius:13px; background:var(--danger); color:#1a0505; font-size:24px; font-weight:800; display:flex; align-items:center; justify-content:center; gap:14px; }
   #recStopBig .sq { width:20px; height:20px; border-radius:5px; background:#1a0505; }
+  #recRoom { height:62px; border-radius:11px; background:var(--surf2); color:var(--fg); font-size:18px; font-weight:700; }
+  #recPanel.details { gap:10px; }
+  #topbar .topBtn, #recToggle, #roomToggle { white-space:nowrap; }
   #recPanel.details #recStart, #recPanel.details #recHint { display:none; }
   #recPanel:not(.details) #recFile, #recPanel:not(.details) #recStopBig { display:none; }
 
@@ -423,6 +426,7 @@
         <div id="recHint">Starts automatically during Zoom and Teams calls</div>
         <div id="recFile">&nbsp;</div>
         <button id="recStopBig" class="press foc" type="button"><span class="sq"></span>Stop recording</button>
+        <button id="recRoom" class="press foc" type="button" style="display:none">Switch to recording the room</button>
       </div>
     </div>
   </div>

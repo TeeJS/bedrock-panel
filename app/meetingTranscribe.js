@@ -299,10 +299,24 @@ function createMeetingTranscriber(deps) {
   async function runJob(name) {
     const folders = resolveFolders();
     const src = path.join(folders.unprocessed, name);
+    // An in-room recording is one mic hearing everyone, so its mic channel is not the operator.
+    let inRoom = false;
+    try { inRoom = JSON.parse(await fsp.readFile(src.replace(/\.wav$/i, '') + '.capture.json', 'utf8')).in_room === true; } catch (e) { /* no sidecar */ }
     if (isLocal()) {
       const myName = String(resolveMyName() || '').trim();
       log('transcribing on this machine: ' + name);
-      const result = await localTranscribe(src, { myName, log: m => log('[local] ' + m) });
+      let input = src, tmpDir = null, result;
+      try {
+        if (inRoom) {
+          // The local engines transcribe each channel: blank the operator's so nothing is said twice.
+          const wav = await fsp.readFile(src);
+          for (let i = 44; i + 1 < wav.length; i += 4) wav.writeInt16LE(0, i);
+          tmpDir = await fsp.mkdtemp(path.join(require('os').tmpdir(), 'bedrock-room-'));
+          input = path.join(tmpDir, 'room.wav');
+          await fsp.writeFile(input, wav);
+        }
+        result = await localTranscribe(input, { myName, log: m => log('[local] ' + m) });
+      } finally { if (tmpDir) await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); }
       if (!result || !Array.isArray(result.segments)) throw new Error('local transcription returned no segments');
       await fileResult(name, folders, result);
       return;
@@ -315,7 +329,7 @@ function createMeetingTranscriber(deps) {
     // sending me_name lets the service label the mic channel's cluster with certainty — no cosine
     // wobble. me_channel is omitted: the service default (left) matches our layout.
     const myName = String(resolveMyName() || '').trim();
-    if (myName) fields.me_name = myName;
+    if (myName && !inRoom) fields.me_name = myName;
     // Attendees from the Outlook meeting-info sidecar, OpenHiNotes-style: organizer first, then
     // required, then optional — ordered, de-duplicated. Names are normalized HERE, not trusted
     // from the sidecar: a "Last, First" name comma-joined into the attendees field corrupts the
@@ -339,6 +353,7 @@ function createMeetingTranscriber(deps) {
         add(meta.organizer);
         (meta.required_attendees || []).forEach(add);
         (meta.optional_attendees || []).forEach(add);
+        if (inRoom && ordered.length) add(myName);   // recognised by voice here, so they must be on the list
         if (ordered.length) {
           fields.attendees = ordered.join(',');
           log('attendees passed (' + ordered.length + '): ' + fields.attendees);

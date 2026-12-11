@@ -528,10 +528,10 @@ function makeSettingsTabQueue(go) {
   // keeping a saved-but-disconnected device visible as "(not connected)". Labels are only exposed
   // after a getUserMedia grant, so enumerate first and briefly grab-then-release the mic when the
   // labels come back blank. onPick(value) persists the choice (and may do more, e.g. restart a meter).
-  function wireMicPicker(sel, cur, onPick, noDefault) {
+  function wireMicPicker(sel, cur, onPick, noDefault, defaultText) {
     const fill = devs => {
       const inputs = (devs || []).filter(d => d.kind === 'audioinput' && d.label);
-      sel.innerHTML = noDefault ? '' : '<option value="">System default</option>';
+      sel.innerHTML = noDefault ? '' : '<option value="">' + (defaultText || 'System default') + '</option>';
       inputs.forEach(d => { const o = document.createElement('option'); o.value = d.label; o.textContent = d.label; sel.appendChild(o); });
       if (cur && !inputs.some(d => d.label === cur)) { const o = document.createElement('option'); o.value = cur; o.textContent = cur + ' (not connected)'; sel.appendChild(o); }
       sel.value = cur;
@@ -4780,7 +4780,7 @@ function makeSettingsTabQueue(go) {
     const th = currentTheme();
     // Meeting recording settings (config.settings.meeting) — global so auto-record works regardless of
     // which app the panel is showing. Same shape as MEETING_DEFAULTS in main.js.
-    const currentMe = () => Object.assign({ folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: IS_MAC ? 'local' : 'server', analysisAi: 'claude', micDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' }, (config.settings || {}).meeting || {}, ((config.settings || {}).meeting || {}).busyMqttBaseTopic === 'open-quake' ? { busyMqttBaseTopic: 'bedrock-panel' } : {});
+    const currentMe = () => Object.assign({ folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: IS_MAC ? 'local' : 'server', analysisAi: 'claude', micDevice: '', roomMicDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' }, (config.settings || {}).meeting || {}, ((config.settings || {}).meeting || {}).busyMqttBaseTopic === 'open-quake' ? { busyMqttBaseTopic: 'bedrock-panel' } : {});
     const me = currentMe();
     // Day set for the busylight schedule. Built here so the markup below stays readable; the empty
     // guard matters because ''.split(',') yields [''] and Number('') is 0, which would silently
@@ -5017,6 +5017,9 @@ ${IS_MAC ? `
         ${micTestHtml('meAudio')}
       </div>
       <p class="hint">Off = record with the app-wide default mic from <b>Settings → General → Audio</b>. On = pick a specific mic for meeting recording (use the same one you use with Teams).</p>
+      <div class="row" style="margin-top:12px"><label for="meRoomMic">In room microphone</label>
+        <select id="meRoomMic" style="flex:1"></select></div>
+      <p class="hint">Used by <b>In room</b> on the Meeting page and <b>Record in room</b> in the tray menu, for meetings where the room has its own speaker and microphones.</p>
 
       <p class="sectitle">Transcription</p>
       ${IS_MAC || IS_LINUX ? `<div class="row"><label>Engine</label>
@@ -7286,6 +7289,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
       // Audio default; ON picks a specific mic. Populate with device LABELS (persisted, not deviceIds),
       // which are only visible after a getUserMedia grant, so the picker enumerates lazily. Real devices
       // only (no "System default" entry) — unchecking the box is how you return to the app-wide default.
+      wireMicPicker(document.getElementById('meRoomMic'), me.roomMicDevice || '', v => saveMe({ roomMicDevice: v }), false, 'Built-in microphone (automatic)');
       const meAudioOn = document.getElementById('meAudioOn');
       if (meAudioOn) {
         const rows = document.getElementById('meAudioRows');

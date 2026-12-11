@@ -159,9 +159,11 @@ function mergeRecordings(deps, names) {
   const bases = sorted.map(n => n.replace(/\.wav$/i, ''));
   let capture = null, meetingInfo = null;
   const remotes = [];
+  let inRoom = true;   // only when every part is an in-room recording
   for (const b of bases) {
     const c = readJson(path.join(dir, b + '.capture.json'));
     remotes.push(c && c.remote_audio);
+    inRoom = inRoom && !!(c && c.in_room);
     if (!capture) capture = c;
     if (!meetingInfo) meetingInfo = readJson(path.join(dir, b + '.json'));
   }
@@ -189,7 +191,7 @@ function mergeRecordings(deps, names) {
   try {
     fs.renameSync(tmp, path.join(dir, base + '.wav'));
     if (meetingInfo) fs.writeFileSync(path.join(dir, base + '.json'), JSON.stringify(meetingInfo, null, 2));
-    if (capture) fs.writeFileSync(path.join(dir, base + '.capture.json'), JSON.stringify(Object.assign({}, capture, { merged_from: sorted, remote_audio: combineRemote(remotes) || undefined }), null, 2));
+    if (capture) fs.writeFileSync(path.join(dir, base + '.capture.json'), JSON.stringify(Object.assign({}, capture, { merged_from: sorted, remote_audio: combineRemote(remotes) || undefined, in_room: inRoom || undefined }), null, 2));
   } catch (e) {
     return fail('merged file is at ' + path.join(BACKUP_DIR, stamp, '..', path.basename(tmp)) + ' but could not be placed: ' + e.message + ' (originals are in ' + path.join(BACKUP_DIR, stamp) + ')');
   }
