@@ -155,14 +155,15 @@ test('nothing transcribed after a failure: message for 3 s, nothing pasted', asy
   assert.strictEqual(r.timers[r.timers.length - 1].ms, 3000);
 });
 
-test('no speech server: message at start, and 4 s at stop; nothing pasted', async () => {
+test('no speech server: message at start, and at stop (held for the button); nothing pasted', async () => {
   const r = rig({ stt: false });
   r.hf.toggle();
   assert.strictEqual(r.last().message, M.TEXT.noStt);
   r.hf.toggle();
   await r.finishStop();
   assert.deepStrictEqual(r.calls.pasted, []);
-  assert.strictEqual(r.timers[r.timers.length - 1].ms, 4000);
+  // NO_STT_MS (4 s), held to ACTION_MS because it now carries the Open TTS/STT settings button (room #1566).
+  assert.strictEqual(r.timers[r.timers.length - 1].ms, Math.max(M.LIMITS.NO_STT_MS, M.LIMITS.ACTION_MS));
 });
 
 test('silence closes the bar quietly with no AI call', async () => {

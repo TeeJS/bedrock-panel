@@ -87,7 +87,7 @@ function createHandsfree(deps) {
     if (choice === 'style' && style === 'custom' && !s.customAvailable) style = 'professional';
     const ep = d.endpoints() || {};
     noStt = !ep.sttHost || !ep.sttPort;
-    if (noStt) setMessage(M.TEXT.noStt, 'error');   // shown at start (#22); recording still opens so X/stop behave the same
+    if (noStt) setMessage(M.TEXT.noStt, 'error', M.ACTIONS.sttSettings);   // shown at start (#22); recording still opens so X/stop behave the same
     const g = gen;
     phase = 'opening';       // presses are ignored until the bar answers
     let shown;
@@ -148,7 +148,7 @@ function createHandsfree(deps) {
     try { await d.capture.stopSession(); } catch (e) { log('hands-free: stop error: ' + e.message); }
     if (g !== gen) return;   // X while the last clip was transcribing
     const text = parts.filter(Boolean).join(' ').trim();
-    if (noStt) { log('hands-free: no speech server set, nothing pasted'); return showThenClose(M.TEXT.noStt, M.LIMITS.NO_STT_MS); }
+    if (noStt) { log('hands-free: no speech server set, nothing pasted'); return showThenClose(M.TEXT.noStt, M.LIMITS.NO_STT_MS, 'error', M.ACTIONS.sttSettings); }
     if (!text) {
       // Silence or only a filtered hallucination closes quietly (#23); after a failure, say why (#21).
       if (sttFailed) return showThenClose(M.TEXT.sttStopped, M.LIMITS.NOTHING_MS);

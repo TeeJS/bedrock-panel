@@ -62,7 +62,7 @@ const TEXT = Object.freeze({
   // Only the outside reason is shortened, so the sentence always ends in full within MSG_MAX.
   aiFailed: reason => withReason('The AI step failed (', reason, '), so what you said was pasted as is.'),
   sttStopped: 'Speech server stopped responding; the rest wasn\'t transcribed.',
-  noStt: 'No speech server is set up. Add it in Settings → TTS/STT.',
+  noStt: 'No speech server is set up yet.',   // with a button that opens Settings → TTS/STT (ACTIONS.sttSettings)
   // Mac pasting (macPaste.js). The first four come with a button (ACTIONS below), so
   // none of them names a page to look for.
   pasteNoAccessibility: 'The Mac blocked the paste. Your text is on the clipboard: press ⌘V.',
@@ -84,6 +84,7 @@ const TEXT = Object.freeze({
 const ACTIONS = Object.freeze({
   pasteSetup: Object.freeze({ id: 'paste-setup', label: 'Set up pasting…' }),
   pasteFix: Object.freeze({ id: 'paste-setup', label: 'Fix pasting…' }),   // the same window, when the fault is ours
+  sttSettings: Object.freeze({ id: 'open-stt-settings', label: 'Open TTS/STT settings' }),   // the editor's TTS/STT tab
 });
 
 // Timings and sizes, copied as-is from LucidType v0.3.0 (#860 [D] items).

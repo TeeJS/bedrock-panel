@@ -2636,6 +2636,8 @@ function offerPasteSetup(was, now) {
 // A button on a recording-bar message (LTM.ACTIONS).
 function onLucidMessageAction(id) {
   if (id === LTM.ACTIONS.pasteSetup.id && pasteSetup) pasteSetup.open('page');
+  // The same allowlisted route the page's notice button uses (openSettingsTab), cold or warm.
+  else if (id === LTM.ACTIONS.sttSettings.id && !openSettingsTab('ttsstt')) console.log('[lucidtype] could not open Settings → TTS/STT');
 }
 // The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
 function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
