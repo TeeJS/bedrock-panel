@@ -242,3 +242,15 @@ test('main.js pasteAtCursor + controller: X in the 30 ms gap sends no keystroke'
   assert.deepStrictEqual(keys, []);
   assert.strictEqual(r.hf.phase(), 'idle');
 });
+
+test('our own bar messages fit the bar whole; a long AI reason is shortened, not the sentence', () => {
+  for (const k of ['customNeedsPrompt', 'sttStopped', 'noStt', 'pasteNoAccessibility', 'pasteNoUinput', 'pasteFailed', 'working']) {
+    assert.ok(M.TEXT[k].length <= M.LIMITS.MSG_MAX, k + ' is ' + M.TEXT[k].length + ' characters');
+    assert.strictEqual(M.cut(M.TEXT[k]), M.TEXT[k]);
+  }
+  const long = M.TEXT.aiFailed('x'.repeat(300));
+  assert.ok(long.length <= M.LIMITS.MSG_MAX);
+  assert.ok(long.endsWith('so what you said was pasted as is.'));
+  assert.strictEqual(M.cut(long), long);
+  assert.strictEqual(M.TEXT.aiFailed('timed out'), 'The AI step failed (timed out), so what you said was pasted as is.');
+});
