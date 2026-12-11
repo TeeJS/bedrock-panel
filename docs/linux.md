@@ -101,8 +101,17 @@ Two consequences worth knowing:
 - **It needs write access to `/dev/uinput`**, which the udev rule from section 2 grants. The `.deb`
   installs that rule for you.
 
-  If macros stop working and the log says *permission denied on /dev/uinput*, add yourself to the
-  `input` group and log out and back in:
+  **Settings → Hardware → Typing** shows the virtual keyboard's real state: **ready**, **checking**
+  or **blocked**, with the reason when it is blocked. With the installed `.deb`, a blocked keyboard
+  comes with a **Fix typing access** button: it asks for an administrator password in the system's
+  own dialog, repairs the access, and checks that the keyboard works. Nothing that failed to paste
+  is typed again; that text stays on the clipboard. When hands-free dictation can't paste because
+  typing is blocked, the recording bar's message has an **Open typing settings** button that takes
+  you to this row.
+
+  The AppImage and a source checkout have no automatic repair. There the row says so and offers
+  **Check again**, which only looks at the keyboard once more. If the log says *permission denied
+  on /dev/uinput*, add yourself to the `input` group and log out and back in:
 
   ```bash
   sudo usermod -aG input $USER
@@ -306,8 +315,9 @@ still starts and Software mode is unaffected.
 **Tiles launch nothing.** The program is not installed under any of the names Bedrock Panel
 tries. The log says which candidates it looked for.
 
-**Macros or media keys do nothing.** The log says why. *permission denied on /dev/uinput* is the
-group problem in section 4. *cannot start python3* means `python3` is missing, which the `.deb`
+**Macros, media keys or pasting do nothing.** **Settings → Hardware → Typing** says whether the
+virtual keyboard is ready and, with the `.deb`, has the **Fix typing access** button (section 4).
+The log says why. *permission denied on /dev/uinput* is the access problem in section 4. *cannot start python3* means `python3` is missing, which the `.deb`
 depends on but a source checkout does not enforce.
 
 **Nothing speaks, or nothing is heard.** Settings → TTS/STT says what the built-in engine is doing,
