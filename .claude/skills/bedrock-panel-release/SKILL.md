@@ -62,6 +62,12 @@ on the files themselves. Check with `gh run list -R TeeJS/bedrock-panel -w Relea
 `gh workflow run release.yml -R TeeJS/bedrock-panel -f dry_run=true`. The local per-platform builds
 below remain the fallback when GitHub or Azure is down.
 
+**Mac runner rule (T.J., 2026-12-11).** GitHub is short of Apple-silicon runners: a `mac` job can sit
+with no runner and be cancelled at 15 minutes with no step run (annotation: "The job was not acquired by
+Runner of type hosted"). Rerun it at once: `gh run rerun <run-id> -R TeeJS/bedrock-panel --failed`. **If
+there is still no Mac build one hour after the tag was pushed, stop waiting: build, sign and notarize on
+T.J.'s Mac (`BP-mac`, section below) and upload to the draft release. Do not ask first.**
+
 Each platform builds from the release commit. Windows is built on tjs-dell (here); **macOS and Linux
 are built and smoke-tested on their real-hardware sessions** (`BP-mac`, `BP-linux` — coordinate via an
 agent room; relay by `SendMessage` if a node can't join). A `package-lock.json`-only diff does not
