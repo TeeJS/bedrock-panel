@@ -7,7 +7,7 @@ const M = require('../app/lucidtypeModes');
 
 function rig(over) {
   const o = Object.assign({ mode: 'raw', finish: 'cleanup', style: 'professional', customAvailable: false, stt: true }, over);
-  const calls = { pasted: [], transforms: [], bar: [], shown: 0, hidden: 0, levels: [], active: [] };
+  const calls = { pasted: [], transforms: [], bar: [], shown: 0, hidden: 0, levels: [], active: [], actions: [] };
   const timers = [];
   let cb = null, stopResolve = null;
   const capture = {
@@ -27,6 +27,7 @@ function rig(over) {
     bar: { show: s => { calls.shown++; calls.bar.push(s); }, setState: s => calls.bar.push(s), setLevel: v => calls.levels.push(v), hide: () => calls.hidden++ },
     look: () => ({ accent: '#0af', dark: true }),
     onActive: on => calls.active.push(on),
+    onMessageAction: id => calls.actions.push([id, hf.phase()]),
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => {},
   });
@@ -224,6 +225,7 @@ test('main.js pasteAtCursor + controller: X in the 30 ms gap sends no keystroke'
   let timerFn = null; const keys = [];
   const ctx = {
     mediaKeys: { pasteReadiness: () => ({ ok: true }), pasteShortcut: () => { keys.push(1); return true; } },
+    macPaste: null,   // not a Mac: the Mac's own path is in macPaste.test.js
     clipboardWrite: () => Promise.resolve(),
     setTimeout: fn => { timerFn = fn; return 1; },
     console,
@@ -244,7 +246,7 @@ test('main.js pasteAtCursor + controller: X in the 30 ms gap sends no keystroke'
 });
 
 test('our own bar messages fit the bar whole; a long AI reason is shortened, not the sentence', () => {
-  for (const k of ['customNeedsPrompt', 'sttStopped', 'noStt', 'pasteNoAccessibility', 'pasteNoUinput', 'pasteFailed', 'working']) {
+  for (const k of ['customNeedsPrompt', 'sttStopped', 'noStt', 'clipboardReady', 'aiFailedClipboard', 'pasteNoAccessibility', 'pasteNoUinput', 'pasteFailed', 'working']) {
     assert.ok(M.TEXT[k].length <= M.LIMITS.MSG_MAX, k + ' is ' + M.TEXT[k].length + ' characters');
     assert.strictEqual(M.cut(M.TEXT[k]), M.TEXT[k]);
   }
@@ -253,4 +255,40 @@ test('our own bar messages fit the bar whole; a long AI reason is shortened, not
   assert.ok(long.endsWith('so what you said was pasted as is.'));
   assert.strictEqual(M.cut(long), long);
   assert.strictEqual(M.TEXT.aiFailed('timed out'), 'The AI step failed (timed out), so what you said was pasted as is.');
+});
+
+test('the Mac\'s paste messages: a button that opens the setup, and no page to go and find', async () => {
+  for (const [paste, text] of [[{ ok: false, reason: 'accessibility' }, M.TEXT.pasteNoAccessibility], [{ ok: false, reason: 'not-listed', app: 'Mail' }, M.TEXT.pasteNotListed('Mail')]]) {
+    const r = rig({ paste });
+    r.hf.toggle(); r.cb().onText('x'); r.hf.toggle(); await r.finishStop();
+    assert.strictEqual(r.last().message, text);
+    assert.deepStrictEqual(r.last().messageAction, M.ACTIONS.pasteSetup);
+    assert.strictEqual(r.timers[r.timers.length - 1].ms, M.LIMITS.ACTION_MS, 'long enough to reach for the button');
+    r.hf.onBarAction({ type: 'message-action' });
+    assert.deepStrictEqual(r.calls.actions, [['paste-setup', 'idle']], 'the bar closes first');
+    r.hf.onBarAction({ type: 'message-action' });
+    assert.strictEqual(r.calls.actions.length, 1, 'a late click does nothing');
+  }
+  assert.doesNotMatch(JSON.stringify([M.TEXT, M.TEXT.pasteNotListed('Mail')]), /Privacy & Security/);
+  const long = M.TEXT.pasteNotListed('An application with an extremely long name indeed');
+  assert.strictEqual(M.cut(long), long);
+});
+
+test('clipboard only: the bar says the text is ready, with no button', async () => {
+  const r = rig({ paste: { ok: true, clipboardOnly: true } });
+  r.hf.toggle(); r.cb().onText('x'); r.hf.toggle(); await r.finishStop();
+  assert.strictEqual(r.last().message, M.TEXT.clipboardReady);
+  assert.strictEqual(r.last().messageAction, null);
+  const p = rig({ mode: 'polished', paste: { ok: true, clipboardOnly: true } });
+  p.hf.toggle(); p.cb().onText('x'); p.hf.toggle(); await p.finishStop();
+  p.aiQ[0].rej(new Error('down')); await p.tick(); await p.tick();
+  assert.strictEqual(p.last().message, M.TEXT.aiFailedClipboard, 'nothing was pasted, so it must not say so');
+});
+
+test('a click with no button showing does nothing to a recording', () => {
+  const r = rig();
+  r.hf.toggle();
+  r.hf.onBarAction({ type: 'message-action' });
+  assert.deepStrictEqual(r.calls.actions, []);
+  assert.strictEqual(r.hf.phase(), 'recording');
 });

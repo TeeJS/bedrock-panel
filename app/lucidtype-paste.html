@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none';">
+<title>Pasting</title>
+<style>
+  * { box-sizing:border-box; }
+  :root { --bg:#f4f6f8; --fg:#12202c; --muted:#4a5a6a; --line:#c3cfdb; --ok:#127a43; --warn:#9a6700; --acc:#0a66d0; --acc-fg:#fff; }
+  body.dark { --bg:#11151c; --fg:#e8eef6; --muted:#a9b8c8; --line:#2a3b4e; --ok:#7CFFB2; --warn:#ffcc4d; --acc:#7CFFB2; --acc-fg:#04121f; }
+  html, body { margin:0; height:100%; }
+  body { font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); padding:18px 22px;
+    display:flex; flex-direction:column; -webkit-user-select:none; user-select:none; cursor:default; }
+  h1 { font-size:17px; margin:0 0 12px; }
+  label.choice { display:flex; align-items:flex-start; gap:9px; margin:0 0 10px; }
+  label.choice input { margin:3px 0 0; accent-color:var(--acc); }
+  .note { color:var(--muted); font-size:12.5px; }
+  #status { font-weight:600; margin:10px 0 8px; color:var(--warn); }
+  #status.ok { color:var(--ok); }
+  #need { border-top:1px solid var(--line); margin-top:4px; padding-top:4px; }
+  ol { margin:0 0 12px; padding-left:22px; }
+  ol.one { list-style:none; padding-left:0; }
+  li { margin:0 0 7px; }
+  .foot { margin-top:auto; display:flex; justify-content:flex-end; gap:8px; }
+  button { font:inherit; padding:6px 14px; border-radius:7px; border:1px solid var(--line); background:transparent; color:var(--fg); }
+  button.primary { background:var(--acc); border-color:var(--acc); color:var(--acc-fg); font-weight:600; }
+</style>
+</head>
+<body>
+<h1>How should Bedrock Panel hand you the text?</h1>
+<div id="choices"></div>
+<div id="need">
+  <div id="status" role="status"></div>
+  <ol id="steps"></ol>
+  <div id="buttons"></div>
+</div>
+<div class="foot"><button id="done">Done</button></div>
+<script src="lucidtype-paste.js"></script>
+</body>
+</html>

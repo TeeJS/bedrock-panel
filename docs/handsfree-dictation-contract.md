@@ -103,6 +103,23 @@ darwin, or when the addon is missing or the method doesn't exist. Each case is l
 - Robot backend: `'unavailable'` when robotjs didn't load. On darwin it also returns
   `'accessibility'` when Accessibility isn't granted.
 
+## Mac pasting: `app/macPaste.js` + `app/lucidtypePasteSetup.js` + `native/mac/keystrokes.m` (owner Mac)
+
+The same rules as LucidType. On a Mac `pasteAtCursor` hands over to `macPaste.paste(text, isCurrent)`.
+- The text always goes on the clipboard first. Nothing retries when the permission changes later.
+- **Not allowed:** no key is pressed. The bar shows `TEXT.pasteNoAccessibility` with a button, and the
+  "Pasting" window plus macOS's own page open by themselves (at most once a minute).
+- **macOS 27.3+ "Choose Apps", and this app isn't chosen:** Cmd+V is still tried, then the bar says so
+  (`TEXT.pasteNotListed`) with the same button. Nothing opens by itself.
+- **Clipboard only** (`KEYS.pasteMethod`): no key and no permission; the bar says the text is ready.
+- The window also opens when hands-free is switched on (tray or editor) and macOS would block it.
+
+## A button on a bar message
+
+`M.ACTIONS.<name> = { id, label }`. `showThenClose(text, ms, level, action)` or `setMessage(text, level,
+action)` shows it, and the state gains `messageAction`. A click sends `{type:'message-action'}`; the
+controller first discards anything still running, then calls `onMessageAction(id)` in main.
+
 ## Editor + tray (owner OPUS)
 
 - Editor (`app/config.js`, LucidType page box → Hotkeys section):

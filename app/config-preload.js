@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   describePortableExtractDir(value) { return ipcRenderer.invoke('portableExtract:describe', value); },
   getApps() { return ipcRenderer.invoke('getApps'); },
   getLucidModes() { return ipcRenderer.invoke('getLucidModes'); },   // hands-free dictation labels (lucidtypeModes.js)
+  getLucidPaste() { return ipcRenderer.invoke('getLucidPaste'); },   // Mac: hands-free paste method + permission
+  openLucidPasteSetup() { return ipcRenderer.invoke('openLucidPasteSetup'); },
   getMacPermissions() { return ipcRenderer.invoke('getMacPermissions'); },
   requestMacPermission(kind) { return ipcRenderer.invoke('requestMacPermission', kind); },
   openMacPrivacyPane(kind) { return ipcRenderer.invoke('openMacPrivacyPane', kind); },

@@ -7,7 +7,7 @@
 (function () {
   var M = null, state = null, menuOpen = false, dragging = false;
   function $(id) { return document.getElementById(id); }
-  var bar = $('bar'), menu = $('menu'), meterFill = $('meterFill'), msg = $('msg');
+  var bar = $('bar'), menu = $('menu'), meterFill = $('meterFill'), msg = $('msg'), msgRow = $('msgRow'), msgBtn = $('msgBtn');
   var rawBtn = $('rawBtn'), cleanupBtn = $('cleanupBtn'), styleBtn = $('styleBtn');
   var closeBtn = $('closeBtn'), grip = $('grip');
 
@@ -85,13 +85,19 @@
       level = state.messageLevel === 'error' ? 'err' : (state.messageLevel === 'warn' ? 'warn' : 'info');
     }
     msg.textContent = text;
-    msg.className = text ? 'show ' + level : '';
+    msg.className = level;
+    msgRow.classList.toggle('show', !!text);
+    // A message's own button (what the user can do about it), never while "Working…" shows.
+    var act = text && state.phase !== 'working' ? state.messageAction : null;
+    msgBtn.textContent = act ? act.label : '';
+    msgBtn.classList.toggle('show', !!act);
     sendSize();
   }
 
   rawBtn.addEventListener('click', function () { window.lucidBar.action({ type: 'choose', choice: 'raw' }); });
   cleanupBtn.addEventListener('click', function () { window.lucidBar.action({ type: 'choose', choice: 'cleanup' }); });
   styleBtn.addEventListener('click', function () { if (styleBtn.disabled) return; menuOpen = !menuOpen; paint(); });
+  msgBtn.addEventListener('click', function () { window.lucidBar.action({ type: 'message-action' }); });
   closeBtn.addEventListener('click', function () { window.lucidBar.action({ type: 'cancel' }); });
 
   // The grip: pointer capture keeps pointerup / lostpointercapture flowing to it even

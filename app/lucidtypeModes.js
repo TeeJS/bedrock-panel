@@ -13,6 +13,7 @@ const KEYS = Object.freeze({
   mode: 'dictationMode',        // 'page' | 'raw' | 'polished'
   finish: 'handsfreeFinish',    // 'cleanup' | 'style'   (polished only)
   style: 'handsfreeStyle',      // 'professional' | 'concise' | 'confident' | 'custom'
+  pasteMethod: 'pasteMethod',   // Mac only: '' = paste for me | 'clipboard' = clipboard only
   barPos: 'barPos',             // null | { x, y } fractions of the work area (see BAR below)
 });
 
@@ -39,7 +40,7 @@ const STYLES = Object.freeze([
   { value: 'custom', label: 'Custom' },
 ]);
 
-const DEFAULTS = Object.freeze({ dictationMode: 'page', handsfreeFinish: 'cleanup', handsfreeStyle: 'professional', barPos: null });
+const DEFAULTS = Object.freeze({ dictationMode: 'page', handsfreeFinish: 'cleanup', handsfreeStyle: 'professional', pasteMethod: '', barPos: null });
 
 // User-visible text. Bar messages are cut to MSG_MAX characters; the full error goes to main.log.
 // Our own bar messages must fit MSG_MAX whole (a test checks), so only outside text is ever cut.
@@ -69,9 +70,21 @@ const TEXT = Object.freeze({
   },
   sttStopped: 'Speech server stopped responding; the rest wasn\'t transcribed.',
   noStt: 'No speech server is set up. Add it in Settings → TTS/STT.',
-  pasteNoAccessibility: 'To paste, allow Bedrock Panel in Privacy & Security → Accessibility. Text is on clipboard.',
+  // Mac pasting (lucidtypePasteMac.js). The first two come with the "Set up pasting…" button below, so
+  // neither names a page to look for.
+  pasteNoAccessibility: 'The Mac blocked the paste. Your text is on the clipboard: press ⌘V.',
+  pasteNotListed: app => 'Nothing in ' + shortName(app) + '? Press ⌘V: the Mac may not allow pasting there.',
+  aiFailedClipboard: 'The AI step failed. What you said is on the clipboard: press ⌘V.',
+  clipboardReady: 'Your text is on the clipboard. Press ⌘V to paste it.',
   pasteNoUinput: 'Can\'t paste: no /dev/uinput access (see the Linux setup guide). Text is on the clipboard.',
   pasteFailed: 'Couldn\'t paste. The text is on the clipboard.',
+});
+
+// A button beside a message on the bar, for a message the user can do something about: { id, label }.
+// The controller hands the id to main (onMessageAction), which opens the right place. Never name a
+// setting in a message without one of these (T.J. #1264: users never go looking for settings).
+const ACTIONS = Object.freeze({
+  pasteSetup: Object.freeze({ id: 'paste-setup', label: 'Set up pasting…' }),
 });
 
 // Timings and sizes, copied as-is from LucidType v0.3.0 (#860 [D] items).
@@ -80,6 +93,8 @@ const LIMITS = Object.freeze({
   AI_FAIL_MS: 4000,      // "AI step failed" message
   NOTHING_MS: 3000,      // nothing transcribed after a failure
   NO_STT_MS: 4000,       // no speech server, at stop
+  ACTION_MS: 10000,      // a message with a button
+  CLIPBOARD_MS: 4000,    // clipboard-only mode: the text is ready
   PASTE_FAIL_MS: 4000,   // paste couldn't be done (same weight as the AI message)
   STT_PARTIAL_MS: 4000,  // after pasting what got through when the speech server died (#20)
 });
@@ -91,6 +106,11 @@ const BAR = Object.freeze({
   OUTLINE: 1,            // px outline in the theme accent colour
 });
 
+// An app's name, short enough for the bar ('this app' when the OS gave none).
+function shortName(name) {
+  const s = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+  return !s ? 'this app' : s.length > 24 ? s.slice(0, 23) + '…' : s;
+}
 function isHandsfree(mode) { return mode === 'raw' || mode === 'polished'; }
 function validMode(v) { return MODES.some(m => m.value === v) ? v : DEFAULTS.dictationMode; }
 function validFinish(v) { return FINISHES.some(f => f.value === v) ? v : DEFAULTS.handsfreeFinish; }
@@ -108,5 +128,5 @@ function validBarPos(p) {
   return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
 }
 
-module.exports = { KEYS, MODES, FINISHES, STYLES, DEFAULTS, TEXT, LIMITS, BAR,
+module.exports = { KEYS, MODES, FINISHES, STYLES, DEFAULTS, TEXT, ACTIONS, LIMITS, BAR,
   isHandsfree, validMode, validFinish, validStyle, modeLabel, cut, validBarPos };

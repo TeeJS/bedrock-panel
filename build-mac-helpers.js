@@ -58,6 +58,7 @@ const TARGETS = [
 // loadable bundle (.node) rather than an executable. One clang call builds every architecture at once,
 // so they need no lipo step.
 const ADDONS = [
+  { name: 'keystrokes', frameworks: ['ApplicationServices'] },   // Cmd+V and its permission, per app on macOS 27.3+ (app/macPaste.js)
   { name: 'noactivate' },   // recording bar: a click on it must not bring the panel to the front (app/macNoActivate.js)
 ].map(t => Object.assign(t, { addon: true, src: path.join(SRC_DIR, t.name + '.m'), out: path.join(OUT_DIR, t.name + '.node') }));
 
@@ -89,7 +90,7 @@ for (const t of stale) {
     // load time. That is how every Node-API addon links, and why no Node headers or libraries are
     // needed here: Node-API is a stable C ABI, declared in the .m file itself.
     const args = ['clang', '-bundle', '-undefined', 'dynamic_lookup', '-fobjc-arc', '-O2', '-mmacosx-version-min=' + MIN_MACOS,
-      ...arches.flatMap(a => ['-arch', a]), '-framework', 'AppKit', '-o', t.out, t.src];
+      ...arches.flatMap(a => ['-arch', a]), ...['AppKit'].concat(t.frameworks || []).flatMap(f => ['-framework', f]), '-o', t.out, t.src];
     log('compiling ' + t.name + '.node (' + arches.join(' + ') + ')');
     try { execFileSync(XCRUN, args, { stdio: 'inherit' }); } catch (e) { fail('compile failed: ' + t.name + '.node'); }
     try { execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', t.out], { stdio: 'ignore' }); } catch (e) { log('warning: ad-hoc codesign failed for ' + t.name + '.node'); }

@@ -15,9 +15,11 @@
 //   endpoints()   -> { sttHost, sttPort }
 //   capture       -> lucidDictation: startSession(cb) -> bool, stopSession() -> Promise, cancelSession()
 //   transform({ kind, mode, text }) -> Promise<string>      (the page's cleanup/rewrite AI call)
-//   paste(text)   -> Promise<{ ok, reason }>                  (reason: 'accessibility'|'uinput'|'unavailable'|'error')
+//   paste(text)   -> Promise<{ ok, reason, app, clipboardOnly }>  (reason: 'accessibility'|'not-listed'|'uinput'|'unavailable'|'error';
+//                    app: the app's name, for 'not-listed'; clipboardOnly: ok, but the user presses Cmd+V themselves)
 //   bar           -> { show(state), setState(state), setLevel(v), hide() }
 //   look()        -> { accent, dark }                         (theme for the outline)
+//   onMessageAction(id) -> optional: the button on a bar message was clicked (M.ACTIONS)
 //   onActive(on)  -> optional: the tray's recording indicator
 //   log(msg), setTimeout, clearTimeout                        (timers injectable for tests)
 // }
@@ -33,7 +35,7 @@ function createHandsfree(deps) {
   let choice = 'raw', style = 'professional';
   let parts = [];          // transcribed text, in order
   let sttFailed = false, noStt = false;
-  let message = '', messageLevel = '';
+  let message = '', messageLevel = '', messageAction = null;   // messageAction: null | { id, label }, a button beside the message
   let msgTimer = null;
 
   function barState() {
@@ -42,33 +44,34 @@ function createHandsfree(deps) {
     // 'stopping' looks like 'working' on the bar; 'idle' never reaches it (the bar is hidden then).
     return { phase: phase === 'stopping' ? 'working' : phase,
       choice, style, customAvailable: !!s.customAvailable,
-      message: M.cut(message), messageLevel, accent: look.accent || '', dark: !!look.dark };
+      message: M.cut(message), messageLevel, messageAction, accent: look.accent || '', dark: !!look.dark };
   }
   function push() { try { d.bar.setState(barState()); } catch (e) { log('bar setState error: ' + e.message); } }
-  function setMessage(text, level) { message = text || ''; messageLevel = text ? (level || 'error') : ''; }
+  function setMessage(text, level, action) { message = text || ''; messageLevel = text ? (level || 'error') : ''; messageAction = (text && action) || null; }
   function active(on) { try { if (d.onActive) d.onActive(on); } catch (e) {} }
 
   function finish() {
     clearT(msgTimer); msgTimer = null;
     phase = 'idle';
-    parts = []; message = ''; messageLevel = '';
+    parts = []; setMessage('');
     try { d.bar.hide(); } catch (e) {}
     active(false);
   }
-  // Show a message on the bar for ms, then close (X closes it early, #24).
-  function showThenClose(text, ms, level) {
+  // Show a message on the bar for ms, then close (X closes it early, #24). A message with a button stays
+  // at least ACTION_MS, long enough to reach for it.
+  function showThenClose(text, ms, level, action) {
     const g = gen;
     phase = 'message';
-    setMessage(text, level);
+    setMessage(text, level, action);
     push();
     clearT(msgTimer);
-    msgTimer = setT(() => { if (g === gen && phase === 'message') finish(); }, ms);
+    msgTimer = setT(() => { if (g === gen && phase === 'message') finish(); }, action ? Math.max(ms, M.LIMITS.ACTION_MS) : ms);
   }
 
   function start() {
     const s = d.settings();
     gen++;
-    parts = []; sttFailed = false; message = ''; messageLevel = '';
+    parts = []; sttFailed = false; setMessage('');
     // The bar opens on the mode's choice (#13): raw -> Raw; polished -> "When you stop".
     if (s.mode === 'polished') { choice = s.finish === 'style' ? 'style' : 'cleanup'; style = M.validStyle(s.style); }
     else { choice = 'raw'; style = M.validStyle(s.style); }
@@ -138,12 +141,17 @@ function createHandsfree(deps) {
     if (g !== gen) return;
     log('hands-free: ' + (pr && pr.ok ? 'pasted ' : 'paste failed (' + (pr && pr.reason) + ') for ') + out.length + ' chars');
     if (!pr || !pr.ok) {
-      const why = pr && pr.reason === 'accessibility' ? M.TEXT.pasteNoAccessibility : pr && pr.reason === 'uinput' ? M.TEXT.pasteNoUinput : M.TEXT.pasteFailed;
-      return showThenClose(why, M.LIMITS.PASTE_FAIL_MS);
+      const reason = pr && pr.reason;
+      // The Mac's two permission answers carry a button that opens the pasting setup: nobody is sent to
+      // look for a setting themselves (T.J. #1264).
+      if (reason === 'accessibility') return showThenClose(M.TEXT.pasteNoAccessibility, M.LIMITS.PASTE_FAIL_MS, 'error', M.ACTIONS.pasteSetup);
+      if (reason === 'not-listed') return showThenClose(M.TEXT.pasteNotListed(pr.app), M.LIMITS.PASTE_FAIL_MS, 'warn', M.ACTIONS.pasteSetup);
+      return showThenClose(reason === 'uinput' ? M.TEXT.pasteNoUinput : M.TEXT.pasteFailed, M.LIMITS.PASTE_FAIL_MS);
     }
-    if (aiError) return showThenClose(M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
+    if (aiError) return showThenClose(pr.clipboardOnly ? M.TEXT.aiFailedClipboard : M.TEXT.aiFailed(aiError), M.LIMITS.AI_FAIL_MS);
     // Part of the dictation is missing: say so after pasting what got through (#20, as v0.3.0 does).
     if (sttFailed) return showThenClose(M.TEXT.sttStopped, M.LIMITS.STT_PARTIAL_MS);
+    if (pr.clipboardOnly) return showThenClose(M.TEXT.clipboardReady, M.LIMITS.CLIPBOARD_MS, 'info');
     finish();
   }
 
@@ -158,6 +166,14 @@ function createHandsfree(deps) {
   function onBarAction(a) {
     if (!a || typeof a !== 'object') return;
     if (a.type === 'cancel') return cancel();
+    if (a.type === 'message-action') {
+      if (!messageAction) return;   // a late click, after the message went away
+      const id = messageAction.id;
+      // Anything still running is thrown away first: nothing may paste into the window this opens.
+      if (phase === 'message') finish(); else cancel();
+      try { if (d.onMessageAction) d.onMessageAction(id); } catch (e) { log('hands-free: message action error: ' + e.message); }
+      return;
+    }
     if (a.type === 'choose' && phase === 'recording') {
       if (a.choice === 'raw' || a.choice === 'cleanup') choice = a.choice;
       else if (a.choice === 'style') {

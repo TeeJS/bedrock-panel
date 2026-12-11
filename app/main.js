@@ -2522,7 +2522,8 @@ function mergeLiveLucidOptions(prevCfg, newCfg) {
   if (!was || !now) return;
   const wo = was.options || {};
   if (!now.options) now.options = {};
-  if (LTM.KEYS.barPos in wo) now.options[LTM.KEYS.barPos] = wo[LTM.KEYS.barPos];
+  // Neither of these is edited in the editor, so the live one always wins.
+  for (const k of [LTM.KEYS.barPos, LTM.KEYS.pasteMethod]) if (k in wo) now.options[k] = wo[k];
   if (!touched && LTM.KEYS.mode in wo) now.options[LTM.KEYS.mode] = wo[LTM.KEYS.mode];
 }
 function lucidMode() { return LTM.validMode(lucidtypeSettings().dictationMode); }
@@ -2531,10 +2532,11 @@ function lucidMode() { return LTM.validMode(lucidtypeSettings().dictationMode); 
 function setLucidOption(key, value) {
   const g = lucidtypeGrid();
   if (!g) return false;
+  const modeWas = lucidMode();
   if (!g.options) g.options = {};
   g.options[key] = value;
   saveConfig();
-  if (key === LTM.KEYS.mode) refreshTray();
+  if (key === LTM.KEYS.mode) { refreshTray(); offerPasteSetup(modeWas, lucidMode()); }
   return true;
 }
 function lucidHandsfreeSettings() {
@@ -2555,6 +2557,7 @@ function onDictationHotkey() {
 // still paste it themselves, and the bar says why (#paste never silent).
 // isCurrent (optional) is checked right before the keystroke: hands-free's X can land in the 30 ms gap.
 function pasteAtCursor(text, isCurrent) {
+  if (macPaste && macPaste.supported()) return macPaste.paste(text, isCurrent);   // the Mac's own rules and setup (macPaste.js)
   const ready = (mediaKeys && typeof mediaKeys.pasteReadiness === 'function') ? mediaKeys.pasteReadiness() : { ok: true };
   return clipboardWrite(text).then(() => {
     if (!ready || !ready.ok) return { ok: false, reason: (ready && ready.reason) || 'unavailable' };
@@ -2565,6 +2568,41 @@ function pasteAtCursor(text, isCurrent) {
       res(sent === false ? { ok: false, reason: 'error' } : { ok: true });
     }, 30));
   }, e => { console.log('[lucidtype] clipboard write failed: ' + e.message); return { ok: false, reason: 'error' }; });
+}
+// The Mac's pasting, the same as LucidType's: macPaste.js (the rules) + lucidtypePasteSetup.js (the window
+// that takes the user to the permission). Both null off the Mac.
+let macPaste = null, pasteSetup = null;
+function lucidPasteMethod() { return require('./lucidtypePasteSetup').validMethod(lucidtypeSettings()[LTM.KEYS.pasteMethod]); }
+function setupMacPaste() {
+  if (process.platform !== 'darwin' || macPaste) return;
+  const { createPasteSetup, appLocation, CLIPBOARD_ONLY } = require('./lucidtypePasteSetup');
+  const log = msg => console.log('[lucidtype] ' + msg);
+  macPaste = require('./macPaste').createMacPaste({
+    log, clipboardWrite,
+    clipboardOnly: () => lucidPasteMethod() === CLIPBOARD_ONLY,
+    pasteIntoSelf: () => {
+      const w = BrowserWindow.getFocusedWindow();
+      // The setup window has no text box: pasting there would lose the text without a word.
+      if (!w || pasteSetup.isWindow(w)) return false;
+      w.webContents.paste();
+      return true;
+    },
+    openSetup: () => pasteSetup.open(true),
+  });
+  pasteSetup = createPasteSetup({ BrowserWindow, screen, macPaste, log,
+    getMethod: lucidPasteMethod,
+    setMethod: v => setLucidOption(LTM.KEYS.pasteMethod, v),
+    openPage: () => macPermissions.openSettings('accessibility'),
+    location: () => appLocation(path.resolve(app.getPath('exe'), '..', '..', '..'), app.getPath('home')),
+    dark: () => nativeTheme.shouldUseDarkColors });
+}
+// Hands-free just got switched on (tray or editor): if the Mac would block its paste, say so now.
+function offerPasteSetup(was, now) {
+  if (pasteSetup && macPaste.supported() && now !== was && LTM.isHandsfree(now)) pasteSetup.openIfNeeded();
+}
+// A button on a recording-bar message (LTM.ACTIONS).
+function onLucidMessageAction(id) {
+  if (id === LTM.ACTIONS.pasteSetup.id && pasteSetup) pasteSetup.open(true);
 }
 // The screen the bar opens on: the one under the mouse pointer (Electron can't see other apps' windows).
 function lucidBarDisplay() { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); } }
@@ -2583,6 +2621,7 @@ function lucidTrayItemsSafe() {
 // Hands-free controller + recording bar, created once lucidDictation exists.
 function setupLucidHandsfree() {
   if (!lucidDictation || lucidHandsfree) return;
+  try { setupMacPaste(); } catch (e) { console.log('[lucidtype] Mac pasting setup unavailable: ' + e.message); }
   try {
     const { createBarWindow } = require('./lucidtypeBarWindow');
     lucidBar = createBarWindow({
@@ -2603,6 +2642,7 @@ function setupLucidHandsfree() {
     capture: lucidDictation,
     transform: lucidRunTransform,
     paste: pasteAtCursor,
+    onMessageAction: onLucidMessageAction,
     bar: lucidBar || noBar,
     look: () => effectiveTheme(lucidtypeGrid()),
     onActive: on => setLucidTrayRecording(on),
@@ -5385,6 +5425,7 @@ app.whenReady().then(async () => {
       && newCfg.settings.oauth && newCfg.settings.oauth.tokens) delete newCfg.settings.oauth.tokens.discord;
     newCfg.settings.obs = normalizeObsSettings(newCfg.settings.obs);
     mergeLiveLucidOptions(previousConfig, newCfg);   // keep a tray mode change / bar drag made while the editor was open (#26)
+    const lucidModeWas = lucidMode();
     config = newCfg;
     if (config.grids.some(g => g.id === active)) config.activeGridId = active;
     else if (!config.grids.some(g => g.id === config.activeGridId)) config.activeGridId = (config.grids[0] || {}).id || null;
@@ -5392,6 +5433,7 @@ app.whenReady().then(async () => {
     const saved = saveConfig();
     editorSaveInFlight = false;
     if (!saved) { config = previousConfig; return { ok: false, error: 'secure persistence failed' }; }
+    offerPasteSetup(lucidModeWas, lucidMode());
     if (githubClientChanged) { oauthHandler.clearRefresh('github'); oauthHandler.cancelDeviceFlow('github'); }
     if (githubClientChanged || githubSettingsChanged) { try { sysserver.clearGitHubCapability(); } catch (error) {} }
     if (appUpdater) appUpdater.applySettings();                 // automatic updates on/off, betas
@@ -5703,6 +5745,10 @@ app.whenReady().then(async () => {
     if (!isFrom(e, configWin)) return null;
     return JSON.parse(JSON.stringify({ KEYS: LTM.KEYS, MODES: LTM.MODES, FINISHES: LTM.FINISHES, STYLES: LTM.STYLES, DEFAULTS: LTM.DEFAULTS, TEXT: LTM.TEXT }));
   });
+  // The LucidType page's "Pasting" line (Mac): what it is set to and whether macOS allows it; the button
+  // opens the setup window. null off the Mac, so the line isn't drawn.
+  ipcMain.handle('getLucidPaste', (e) => (isFrom(e, configWin) && macPaste && macPaste.supported() ? { method: lucidPasteMethod(), permission: macPaste.permission() } : null));
+  ipcMain.handle('openLucidPasteSetup', (e) => { if (!isFrom(e, configWin) || !pasteSetup) return false; pasteSetup.open(false); return true; });
   ipcMain.handle('getMacPermissions', (e) => { if (!isFrom(e, configWin)) return null; return macPermissions.status(); });
   ipcMain.handle('requestMacPermission', (e, kind) => { if (!isFrom(e, configWin)) return { ok: false, reason: 'unauthorized' }; return macPermissions.request(String(kind || '')); });
   ipcMain.handle('openMacPrivacyPane', (e, kind) => { if (!isFrom(e, configWin)) return false; return macPermissions.openSettings(String(kind || '')); });
