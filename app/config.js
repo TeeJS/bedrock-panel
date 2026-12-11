@@ -16,6 +16,10 @@ function makeSettingsTabQueue(go) {
   if (IS_MAC) document.documentElement.classList.add('mac');   // html.mac: config.html scopes the always-visible scrollbars to macOS
   let macPermFocusHooked = false;   // one window-focus listener for the macOS permissions block, however often Settings re-renders
   let linuxUdevFocusHooked = false;   // same, for the Linux device-access block: re-check after the user runs the command
+  // Linux built-in speech (Settings → TTS/STT): host events and the focus listener are subscribed ONCE; each
+  // render of the tab points these at its own elements, and they do nothing while the tab isn't mounted.
+  let linuxSpeechHooked = false;
+  const linuxSpeechView = { onStatus: null, onProgress: null, refresh: null };
   // Linux typing block (Settings → Hardware → Typing): survives re-renders (window focus re-renders it).
   const linuxTyping = { busy: false, result: null, polls: 0 };
   const VOICE_APPS = ['ai-voice'];   // apps with STT/TTS voice (one app, five backends)
@@ -6645,9 +6649,36 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           if (first) saveVoice('linuxVoice', first.id);
           fillVoices();
         };
-        let linuxSpeechPolls = 0;
+        let lastSpeechSt = null;
+        const mounted = () => document.getElementById('ttsLinuxStatus') === statusEl;
+        // The status line and Try again only: a pushed status change repaints this, never the pickers, so
+        // an unsaved selection is never lost and nothing here asks the host to start anything.
+        const paintLinuxSpeechStatus = st => {
+          const serving = st.serving || [];
+          const what = serving.length
+            ? serving.map(h => h === 'tts' ? 'speaking on ' + st.endpoint.port : 'listening on ' + st.sttEndpoint.port).join(' and ')
+            : '';
+          statusEl.textContent = st.failure ? 'Not working: ' + st.failure + '.'
+            : st.usingExistingServer ? 'Using the Wyoming server already running on this computer.'
+            : st.running ? 'Running — ' + what + '.'
+            : st.starting ? 'Starting…'
+            : ((st.installedVoices || []).length || (st.installedSttModels || []).length) ? 'Installed, not running. It starts when the engine above is set to use it.'
+            : 'Not installed. Pick a voice or a language and press Set up.';
+          // A failure stays until someone retries (nothing restarts the helper on its own), so the
+          // retry is offered right next to the reason.
+          const retryBtn = document.getElementById('ttsLinuxRetry');
+          retryBtn.style.display = st.failure ? '' : 'none';
+          retryBtn.disabled = false;
+          retryBtn.onclick = () => {
+            retryBtn.disabled = true;
+            statusEl.textContent = 'Starting…';
+            // The host's status events report how the restart goes; this read is just the immediate state.
+            Promise.resolve(configApi.retryLinuxSpeech && configApi.retryLinuxSpeech()).catch(() => {}).then(renderLinuxSpeech);
+          };
+        };
         const renderLinuxSpeech = () => configApi.getLinuxSpeechStatus().then(st => {
-          if (!st || !st.supported || busy) return;
+          if (!st || !st.supported || busy || !mounted()) return;
+          lastSpeechSt = st;
           const installed = st.installedVoices || [];
           installedVoices = installed;
           catalog = st.catalog || [];
@@ -6662,30 +6693,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           document.getElementById('ttsLinuxSttInstall').textContent = sttHere ? 'Re-download' : 'Set up';
           document.getElementById('ttsLinuxSttRemove').disabled = !sttHere;
           // One line for both halves, because they run in one process and fail in related ways.
-          const serving = st.serving || [];
-          const what = serving.length
-            ? serving.map(h => h === 'tts' ? 'speaking on ' + st.endpoint.port : 'listening on ' + st.sttEndpoint.port).join(' and ')
-            : '';
-          statusEl.textContent = st.failure ? 'Not working: ' + st.failure + '.'
-            : st.usingExistingServer ? 'Using the Wyoming server already running on this computer.'
-            : st.running ? 'Running — ' + what + '.'
-            : st.starting ? 'Starting…'
-            : (installed.length || sttHave.length) ? 'Installed, not running. It starts when the engine above is set to use it.'
-            : 'Not installed. Pick a voice or a language and press Set up.';
-          // A failure stays until someone retries (nothing restarts the helper on its own), so the
-          // retry is offered right next to the reason.
-          const retryBtn = document.getElementById('ttsLinuxRetry');
-          retryBtn.style.display = st.failure ? '' : 'none';
-          retryBtn.disabled = false;
-          retryBtn.onclick = () => {
-            retryBtn.disabled = true;
-            statusEl.textContent = 'Starting…';
-            linuxSpeechPolls = 0;
-            Promise.resolve(configApi.retryLinuxSpeech && configApi.retryLinuxSpeech()).catch(() => {}).then(renderLinuxSpeech);
-          };
-          // Starting takes a moment (a voice loads): look again a few times, then stop looking.
-          if (st.starting && linuxSpeechPolls < 15) { linuxSpeechPolls++; setTimeout(renderLinuxSpeech, 1000); }
-          else if (!st.starting) linuxSpeechPolls = 0;
+          paintLinuxSpeechStatus(st);
         }).catch(() => {});
         document.getElementById('ttsLinuxSamples').onclick = e => {
           e.preventDefault();
@@ -6748,15 +6756,29 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
           if (!id || busy) return;
           configApi.removeLinuxSpeechVoice(id).then(() => renderLinuxSpeech());
         };
-        if (configApi.onLinuxSpeechProgress) configApi.onLinuxSpeechProgress(p => {
-          if (!p) return;
+        // This render's handlers; the subscriptions below are made once and call whichever render is current.
+        linuxSpeechView.onProgress = p => {
+          if (!p || !mounted()) return;
           if (p.phase === 'download' && p.total) {
             statusEl.textContent = 'Downloading… ' + Math.floor(p.received / p.total * 100) + '% of ' + mb(p.total);
           } else if (p.phase === 'extract') statusEl.textContent = 'Unpacking the speech engine…';
           else if (p.phase === 'error') statusEl.textContent = 'Download failed: ' + p.message;
-        });
+        };
+        // A status change pushed by the host (starting, ready, deferred, failed, stopped): repaint the status
+        // line from the last full read plus the change. Not while a download owns the line.
+        linuxSpeechView.onStatus = s => {
+          if (!s || busy || !mounted() || !lastSpeechSt) return;
+          lastSpeechSt = Object.assign({}, lastSpeechSt, s);
+          paintLinuxSpeechStatus(lastSpeechSt);
+        };
+        linuxSpeechView.refresh = () => { if (mounted()) renderLinuxSpeech(); };
+        if (!linuxSpeechHooked) {
+          linuxSpeechHooked = true;
+          if (configApi.onLinuxSpeechProgress) configApi.onLinuxSpeechProgress(p => linuxSpeechView.onProgress && linuxSpeechView.onProgress(p));
+          if (configApi.onLinuxSpeechStatus) configApi.onLinuxSpeechStatus(s => linuxSpeechView.onStatus && linuxSpeechView.onStatus(s));
+          window.addEventListener('focus', () => linuxSpeechView.refresh && linuxSpeechView.refresh());
+        }
         renderLinuxSpeech();
-        window.addEventListener('focus', renderLinuxSpeech);
       }
       // macOS built-in engine: selector, voice list from the helper, live status (re-read on focus).
       const engineSel = IS_MAC ? document.getElementById('ttsEngine') : null;

@@ -112,6 +112,9 @@ function createLinuxSpeech(options) {
   const readdir = opts.readdir || fs.readdirSync;
   const port = opts.port || TTS_PORT;
   const sttPort = opts.sttPort || STT_PORT;
+  // Told about every real status transition (starting, ready, deferred, failed, stopped), so an open
+  // Settings view updates at once. Only the current helper's events get here.
+  const onChange = typeof opts.onChange === 'function' ? opts.onChange : () => {};
 
   let child = null;
   let ready = false;      // at least one half is being served by us
@@ -130,6 +133,11 @@ function createLinuxSpeech(options) {
 
   const paths = layout(baseDir);
 
+  function snapshot() {
+    return { running: ready, starting: !!child && !ready, serving: serving.slice(), usingExistingServer: deferred, failure: failed };
+  }
+  function changed() { try { onChange(snapshot()); } catch (e) { log('status listener failed: ' + (e && e.message)); } }
+
   /** Is there an engine and a voice on disk to speak with? Asked before anything else. */
   function installed(voice) {
     return !!(exists(paths.piperBinary) && voiceModel(baseDir, voice, readdir, exists));
@@ -145,12 +153,14 @@ function createLinuxSpeech(options) {
    * installed or removed, the voice switched, the engine turned off), and that change is the retry.
    */
   function stop() {
+    const hadFailure = failed !== null;
     failed = null;
-    if (!child) return;
+    if (!child) { if (hadFailure) changed(); return; }
     const old = child;
     child = null; ready = false; serving = [];   // first, so the old child's own exit is recognised as stale
     try { old.stdin.end(); } catch (e) {}
     try { old.kill(); } catch (e) {}
+    changed();
   }
 
   /**
@@ -187,10 +197,12 @@ function createLinuxSpeech(options) {
     } catch (e) {
       failed = 'cannot start python3: ' + (e && e.message);
       log('built-in speech unavailable — ' + failed);
+      changed();
       return;
     }
     child = proc;
     deferred = false;
+    changed();   // starting
     // Only the current child may change the state (see the lifecycle note above).
     const current = () => child === proc;
 
@@ -208,6 +220,7 @@ function createLinuxSpeech(options) {
           ready = true;
           serving = line.split(/\s+/).slice(1);
           log('built-in speech ready on ' + HOST + ' (' + (serving.join(', ') || 'tts') + ')');
+          changed();
         }
       }
     });
@@ -218,6 +231,7 @@ function createLinuxSpeech(options) {
       // exited (its 'exit' still comes). Only a process that never got a pid is known to be gone.
       if (proc.pid !== undefined) { log('speech helper error while running: ' + String(e && e.message)); return; }
       failed = String(e && e.message); log('built-in speech unavailable — ' + failed); child = null; ready = false; serving = [];
+      changed();
     });
     proc.on('exit', (code, signal) => {
       if (!current()) return;      // we stopped or replaced it: intentional, not a failure
@@ -228,6 +242,7 @@ function createLinuxSpeech(options) {
       if (code === 3) {
         deferred = true;
         log('another Wyoming server already serves these ports on ' + HOST + ' — using it instead of starting ours');
+        changed();
         return;
       }
       // Anything else we did not ask for is a failure, reported as what happened (code or signal), not
@@ -237,6 +252,7 @@ function createLinuxSpeech(options) {
         : wasReady ? 'the speech helper stopped unexpectedly (' + how + ')'
         : 'the speech helper stopped while starting (' + how + ')';
       log('built-in speech unavailable — ' + failed);
+      changed();
     });
   }
 
@@ -258,6 +274,8 @@ function createLinuxSpeech(options) {
     isStarting() { return !!child && !ready; },
     deferredToExisting() { return deferred; },
     failure() { return failed; },
+    /** The same fields onChange receives, for a status read. */
+    status: snapshot,
   };
 }
 

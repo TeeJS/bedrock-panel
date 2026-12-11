@@ -483,6 +483,8 @@ function applyMacSpeech() {
 const linuxSpeech = require('./linuxSpeech').createLinuxSpeech({
   log: m => console.log('[linux-speech] ' + m),
   baseDir: process.platform === 'linux' ? app.getPath('userData') : '',
+  // Status changes go to the editor only (Settings → TTS/STT updates while open). Nothing else listens.
+  onChange: s => { try { if (configWin && !configWin.isDestroyed()) configWin.webContents.send('linuxSpeechStatus', s); } catch (e) {} },
 });
 let linuxSpeechInstaller = null;
 let linuxMeetingTx = null;

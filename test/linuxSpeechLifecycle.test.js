@@ -142,3 +142,65 @@ test('main: "Try again" is editor-only and is stop() then applyLinuxSpeech() (re
   assert.match(h[1], /linuxSpeech\.stop\(\);\s*applyLinuxSpeech\(\);/);
   assert.match(src, /starting: linuxSpeech\.isStarting\(\),/);
 });
+
+// ---- status events: every real transition of the CURRENT helper, nothing from a stale one ----
+
+function eventRig(spawnThrows) {
+  const kids = [], events = [];
+  const speech = createLinuxSpeech({
+    baseDir: BASE, log() {}, onChange: s => events.push(s),
+    spawn: () => { if (spawnThrows) throw new Error('ENOENT python3'); const c = child(2000 + kids.length); kids.push(c); return c; },
+    exists: p => p === PIPER || p === VOICE, readdir: () => ['en_US-amy-low'],
+  });
+  return { speech, kids, events, last: () => kids[kids.length - 1], opts: { voice: 'en_US-amy-low', hear: false } };
+}
+const brief = e => e.failure ? 'failed: ' + e.failure : e.usingExistingServer ? 'deferred' : e.running ? 'ready ' + e.serving.join(',') : e.starting ? 'starting' : 'stopped';
+
+test('events: starting → ready → crash, each pushed as it happens', () => {
+  const r = eventRig();
+  r.speech.start(r.opts);
+  r.last().say('ready tts');
+  r.last().emit('exit', 139, null);
+  assert.deepEqual(r.events.map(brief), ['starting', 'ready tts', 'failed: the speech helper stopped unexpectedly (exit 139)']);
+});
+
+test('events: a synchronous spawn failure is pushed too', () => {
+  const r = eventRig(true);
+  r.speech.start(r.opts);
+  assert.deepEqual(r.events.map(brief), ['failed: cannot start python3: ENOENT python3']);
+});
+
+test('events: deferred, intentional stop, and clearing a failure are pushed; a stop with nothing to change is not', () => {
+  const r = eventRig();
+  r.speech.stop();
+  assert.deepEqual(r.events, []);
+  r.speech.start(r.opts); r.last().emit('exit', 3, null);
+  r.speech.start(r.opts); r.last().say('ready'); r.speech.stop();
+  r.speech.start(r.opts); r.last().emit('exit', 2, null); r.speech.stop();
+  assert.deepEqual(r.events.map(brief), ['starting', 'deferred', 'starting', 'ready ', 'stopped', 'starting',
+    'failed: the speech helper refused to start (exit 2)', 'stopped']);
+});
+
+test('events: a stopped or replaced helper pushes nothing, whatever it says later', () => {
+  const r = eventRig();
+  r.speech.start(r.opts);
+  const old = r.last();
+  r.speech.stop(); r.speech.start(r.opts);
+  const n = r.events.length;
+  old.say('ready stt'); old.emit('error', new Error('EPIPE')); old.emit('exit', 1, null); old.stderr.emit('data', 'late');
+  assert.equal(r.events.length, n, 'nothing from the old helper');
+});
+
+test('events: a throwing listener cannot break the lifecycle', () => {
+  const kids = [];
+  const speech = createLinuxSpeech({ baseDir: BASE, log() {}, onChange: () => { throw new Error('boom'); },
+    spawn: () => { const c = child(1); kids.push(c); return c; }, exists: p => p === PIPER || p === VOICE, readdir: () => ['en_US-amy-low'] });
+  speech.start({ voice: 'en_US-amy-low', hear: false });
+  kids[0].say('ready tts');
+  assert.equal(speech.isReady(), true);
+});
+
+test('main: status changes go to the editor window only', () => {
+  const src = require('fs').readFileSync(path.join(__dirname, '..', 'app', 'main.js'), 'utf8');
+  assert.match(src, /onChange: s => \{ try \{ if \(configWin && !configWin\.isDestroyed\(\)\) configWin\.webContents\.send\('linuxSpeechStatus', s\); \} catch \(e\) \{\} \},/);
+});
