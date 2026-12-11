@@ -16,6 +16,10 @@
  *   reason 'check-failed'     the add-on couldn't say what macOS allows: our fault, so never blamed on macOS
  *   reason 'cancelled' / 'error'
  * The text always goes on the clipboard first and stays there. Nothing ever retries by itself.
+ *
+ * Paste tiles and macro steps (not hands-free) use keyAccess() and pasteTile() below: the same add-on
+ * checks, but they never prompt, never open anything themselves, ignore "Clipboard only" (that is the
+ * hands-free choice), and FAIL CLOSED on an app the user didn't choose, so a macro can't half-run.
  */
 const path = require('path');
 
@@ -103,7 +107,33 @@ function createMacPaste(options) {
     return noticeDue(front.name) ? result : { ...result, quiet: true };   // said a moment ago
   }
 
-  return { supported, permission, canPrompt, canControl, request, frontmost, paste };
+  // May keys go to the app in front right now? { ok, reason, app } with reason 'no-addon' | 'own-window' |
+  // 'check-failed' | 'accessibility' | 'not-listed'. Checked per action, never prompts.
+  function keyAccess() {
+    if (!supported()) return { ok: false, reason: 'no-addon' };
+    const front = frontmost();
+    if (front.pid === selfPid) return { ok: false, reason: 'own-window' };
+    const perm = permission();
+    if (perm === 'error') return { ok: false, reason: 'check-failed' };
+    if (perm !== 'granted' && perm !== 'chosen-apps') return { ok: false, reason: 'accessibility' };
+    if (perm === 'chosen-apps' && !canControl(front.bundleId)) return { ok: false, reason: 'not-listed', app: front.name || front.bundleId };
+    return { ok: true, app: front.name };
+  }
+
+  // A paste tile (or a macro's paste step): the text on the clipboard (it stays there), then Cmd+V from
+  // the add-on only if keyAccess() allows it. Into one of our own windows, the window pastes it itself.
+  async function pasteTile(text) {
+    try { await clipboardWrite(text); }
+    catch (e) { log('clipboard write failed: ' + (e && e.message)); return { ok: false, reason: 'error' }; }
+    if (!supported()) return { ok: false, reason: 'no-addon' };
+    await new Promise(r => setT(r, SETTLE_MS));
+    const g = keyAccess();
+    if (g.reason === 'own-window') return pasteIntoSelf() ? { ok: true } : { ok: false, reason: 'own-window' };
+    if (!g.ok) return g;
+    return call('pasteCmdV', false) ? { ok: true } : { ok: false, reason: 'error' };
+  }
+
+  return { supported, permission, canPrompt, canControl, request, frontmost, paste, keyAccess, pasteTile };
 }
 
 module.exports = { createMacPaste, ADDON, NOTICE_EVERY_MS };

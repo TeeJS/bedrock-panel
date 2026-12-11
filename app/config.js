@@ -4943,8 +4943,8 @@ ${!IS_WINDOWS ? '' : `
       <details class="hint"><summary>Panel mode only. Keeps the screen from sleeping and stops the screensaver so the QUAKE panel stays lit.</summary> <b>Off by default</b> (and always off in Software/Monitor mode) so your normal screensaver works. There is no per-display option, so when on it suppresses the screensaver on all displays.</details>
 
 ${IS_MAC ? `
-      <p class="sectitle">macOS permissions</p>
-      <details class="hint"><summary>macOS asks for each permission the first time a feature needs it; this shows what is granted and opens the matching System Settings pane. The DK-QUAKE touchscreen needs <b>Input Monitoring</b>, which macOS never prompts for — but <b>Accessibility</b> covers it, so the first refused touchscreen open raises the Accessibility prompt instead; <b>Request</b> raises it again.</summary> <b>Accessibility</b> lets Bedrock Panel send keystrokes (paste tiles, macros, meeting hotkeys, media keys). <b>Microphone</b> is for recordings, dictation, and the voice apps. <b>Screen &amp; System Audio Recording</b> covers slide capture and the other side of a meeting recording (System Audio Recording Only). Grants attach to the app build, so an update may ask again until builds are notarized.</details>
+      <p class="sectitle" id="secMacPerms">macOS permissions</p>
+      <details class="hint"><summary>macOS asks for each permission the first time a feature needs it; this shows what is granted and opens the matching System Settings pane. The DK-QUAKE touchscreen needs <b>Input Monitoring</b>, which macOS never prompts for — but <b>Accessibility</b> covers it, so the first refused touchscreen open raises the Accessibility prompt instead; <b>Request</b> raises it again.</summary> <b>Keystrokes into other apps</b> is what paste tiles, macro keys and text, and hands-free paste need; from macOS 27.3 it can be allowed for every app or only the apps you choose, and an app you didn't choose gets nothing (the tile or macro says so and stops). <b>Accessibility</b> covers the media keys, meeting hotkeys and the knob's mouse. <b>Microphone</b> is for recordings, dictation, and the voice apps. <b>Screen &amp; System Audio Recording</b> covers slide capture and the other side of a meeting recording (System Audio Recording Only). Grants attach to the app build, so an update may ask again until builds are notarized.</details>
       <div id="sMacPerms"></div>` : IS_LINUX ? `
       <p class="sectitle">Device access</p>
       <details class="hint"><summary>Linux keeps raw HID devices root-only, so the knob and touchscreen stay invisible until a udev rule grants your user access. This is a one-time step.</summary> Copy <code>packaging/linux/70-bedrock-panel.rules</code> to <code>/etc/udev/rules.d/</code>, run <code>sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</code>, then unplug and replug the console. The same rule covers <code>/dev/uinput</code>, which macros and media keys use. Device Diagnostics names this as the cause when an open is refused. Full steps: <code>docs/linux.md</code>.</details>
@@ -6404,13 +6404,24 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
         if (!el || !configApi.getMacPermissions) return;
         configApi.getMacPermissions().then(st => {
           if (!st || !st.supported) { el.innerHTML = ""; return; }
-          const ROWS = [["accessibility", "Accessibility — the DK-QUAKE touchscreen, Reserved Display, and keystrokes (paste tiles, macros, meeting hotkeys, media keys); macOS counts it as Input Monitoring for physical devices"], ["inputMonitoring", "Input Monitoring — covered by Accessibility; on its own only if Accessibility stays off (macOS shows no prompt for it: add the app with + in that pane)"], ["microphone", "Microphone — recordings, dictation, voice apps"], ["screen", "Screen &amp; System Audio Recording — slide capture, and the screen part of a meeting recording"], ["systemAudio", "System Audio Recording Only — the other side of a meeting recording"]];
+          // Keystrokes: the add-on's answer (macPaste.permission), not the Accessibility check, which says yes
+          // even when macOS 27.3+ allows only some apps. Its Request is offered only where macOS can still ask.
+          const KEYS = { granted: ["ok", "allowed for every app"], "chosen-apps": ["ok", "allowed for the apps you chose"], "not-granted": ["off", "not allowed"], unavailable: ["err", "unavailable in this copy"], error: ["err", "couldn't check"] };
+          const keyRow = st.keystrokes == null ? "" : (() => {
+            const [cls, txt] = KEYS[st.keystrokes] || ["off", "unknown"];
+            const req = st.keystrokes === "not-granted" && st.keystrokesCanPrompt ? `<button data-req="accessibility">Request</button>` : "";
+            const pane = st.keystrokes === "unavailable" ? "" : `<button data-pane="accessibility">${st.keystrokes === "chosen-apps" ? "Add apps…" : "Open System Settings"}</button>`;
+            return `<div class="row" id="sMacKeysRow" style="gap:8px;align-items:center"><span style="flex:1">Keystrokes into other apps — paste tiles, macro keys and text, hands-free paste</span><span class="stpill ${cls}">${txt}</span>${req}${pane}</div>`;
+          })();
+          const ROWS = [["accessibility", "Accessibility — the DK-QUAKE touchscreen, Reserved Display, media keys, meeting hotkeys and the knob's mouse; macOS counts it as Input Monitoring for physical devices"], ["inputMonitoring", "Input Monitoring — covered by Accessibility; on its own only if Accessibility stays off (macOS shows no prompt for it: add the app with + in that pane)"], ["microphone", "Microphone — recordings, dictation, voice apps"], ["screen", "Screen &amp; System Audio Recording — slide capture, and the screen part of a meeting recording"], ["systemAudio", "System Audio Recording Only — the other side of a meeting recording"]];
           const pill = v => v === "granted" ? ["ok", "granted"] : v === "not-determined" ? ["off", "not asked yet"] : v == null ? ["off", "check in System Settings"] : ["off", v === "denied" || v === "restricted" ? "not granted" : "unknown"];
           // Input Monitoring is promptable only through the bundled privacy helper (its status is then present); macOS has no query or prompt API for the rest: System Settings only.
           const requestable = { accessibility: 1, microphone: 1, screen: 1, inputMonitoring: st.inputMonitoring != null ? 1 : 0 };
-          el.innerHTML = ROWS.map(([k, label]) => { const [cls, txt] = pill(st[k]); return `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">${label}</span><span class="stpill ${cls}">${txt}</span>${st[k] === "granted" || !requestable[k] ? "" : `<button data-req="${k}">Request</button>`}<button data-pane="${k}">Open System Settings</button></div>`; }).join("");
+          el.innerHTML = keyRow + ROWS.map(([k, label]) => { const [cls, txt] = pill(st[k]); return `<div class="row" style="gap:8px;align-items:center"><span style="flex:1">${label}</span><span class="stpill ${cls}">${txt}</span>${st[k] === "granted" || !requestable[k] ? "" : `<button data-req="${k}">Request</button>`}<button data-pane="${k}">Open System Settings</button></div>`; }).join("");
           el.querySelectorAll("button[data-req]").forEach(b => b.onclick = () => configApi.requestMacPermission(b.dataset.req).then(renderMacPerms, renderMacPerms));
           el.querySelectorAll("button[data-pane]").forEach(b => b.onclick = () => configApi.openMacPrivacyPane(b.dataset.pane));
+          const sec = document.getElementById("secMacPerms");
+          if (sec && sec.dataset.scrollPending) { delete sec.dataset.scrollPending; sec.scrollIntoView({ block: "start" }); }
         }).catch(() => {});
       };
       renderMacPerms();
@@ -7444,7 +7455,7 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
   // listener is registered now and a request that arrives early waits until the editor is ready.
   const settingsNav = makeSettingsTabQueue(async target => {
     // A target is a tab, or a tab plus the section to scroll to (main's OPENABLE_SETTINGS_TABS).
-    const [tab, section] = ({ 'hardware-typing': ['hardware', 'secLinuxTyping'] })[target] || [target, ''];
+    const [tab, section] = ({ 'hardware-typing': ['hardware', 'secLinuxTyping'], 'mac-permissions': ['hardware', 'secMacPerms'] })[target] || [target, ''];
     settingsTab = tab;
     if (view !== 'settings') { view = 'settings'; ledState = null; try { ledState = await configApi.getLighting(); } catch (e) {} }
     render();

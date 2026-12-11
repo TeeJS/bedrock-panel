@@ -2265,8 +2265,10 @@ async function runAction(a) {
     if (macroBusy) return;                                       // ignore taps while a macro is mid-run
     macroBusy = true;
     console.log('launch macro:', a.label, '(' + ((a.steps || []).length) + ' steps)');
-    try { for (const s of (Array.isArray(a.steps) ? a.steps : [])) { try { await runStep(s); } catch (e) { console.log('macro step error:', e.message); } } }
-    finally { macroBusy = false; }
+    // A step that couldn't deliver its keys (macOS) stops the macro there: the rest never runs and nothing is replayed.
+    macroDepth++;
+    try { for (const s of (Array.isArray(a.steps) ? a.steps : [])) { let r; try { r = await runStep(s); } catch (e) { console.log('macro step error:', e.message); } if (r && r.blocked) { console.log('macro stopped at a blocked ' + s.kind + ' step'); break; } } }
+    finally { macroBusy = false; macroDepth--; }
     return;
   }
   if (a.type === 'ha') {
@@ -2325,9 +2327,9 @@ async function runStep(step) {
       else if (value === 'monitor') enterMonitorMode();   // hand the device screen to Windows; return via the tray
       else if (value === 'config') openConfigWindow();
       break;
-    case 'paste_text': pasteText(value); break;
-    case 'key': mediaKeys.tapCombo(value); break;
-    case 'text': if (!mediaKeys.typeString(value)) pasteText(value); break;   // type literally; fall back to clipboard paste
+    case 'paste_text': if (process.platform === 'darwin') return macPasteTile(value); pasteText(value); break;
+    case 'key': if (process.platform === 'darwin') return macKeyStep('key', value); mediaKeys.tapCombo(value); break;
+    case 'text': if (process.platform === 'darwin') return macKeyStep('text', value); if (!mediaKeys.typeString(value)) pasteText(value); break;   // type literally; fall back to clipboard paste
     case 'delay': await sleep(Math.max(0, Math.min(60000, parseInt(value, 10) || 0))); break;
     case 'ahk': ahk.run(value, { ahkPath: appSettings().ahkPath }); break;   // AutoHotkey script (inline or .ahk path), Windows-only
     case 'routine': runRoutine(value); break;   // switch to the AI Chat page and send the saved prompt
@@ -2335,6 +2337,52 @@ async function runStep(step) {
   }
 }
 
+// macOS paste tiles and macro key/text steps (#1639/#1642): macOS decides per app whether our keystrokes
+// arrive (27.3+ "chosen apps"), and drops them silently otherwise, so each action is checked right before
+// its keys by the add-on (macPaste.keyAccess), never prompting. A blocked action always says so on the
+// panel and returns { blocked: true }; Settings → Hardware → macOS permissions (whose buttons open macOS's
+// exact page) is opened for it at most once a minute. Nothing is ever retried or replayed.
+// Media/volume keys, meeting hotkeys and the knob's mouse still go through mediaKeys' own Accessibility
+// check: whether "chosen apps" restricts those is not established, so they are not changed here.
+const MAC_KEY_NAV_EVERY_MS = 60000;
+let macKeyNavAt = -Infinity;
+function macKeyText(what, r) {
+  const why = r.reason === 'accessibility' ? 'macOS hasn\'t allowed Bedrock Panel to press keys in other apps'
+    : r.reason === 'not-listed' ? '“' + r.app + '” isn\'t one of the apps you allowed Bedrock Panel to control'
+    : r.reason === 'no-addon' ? 'part of this copy of Bedrock Panel is missing'
+    : r.reason === 'check-failed' ? 'Bedrock Panel couldn\'t check what macOS allows'
+    : r.reason === 'own-window' ? 'a Bedrock Panel window is in front'
+    : 'the keystroke failed';
+  return 'Couldn\'t ' + what + ': ' + why + '.';
+}
+function macKeyBlocked(what, r, inMacro) {
+  console.log('[keys] ' + what + ' blocked: ' + r.reason + (r.app ? ' (' + r.app + ')' : ''));
+  panelNotice(macKeyText(what, r) + (inMacro ? ' Macro stopped.' : ''));
+  // The fix lives on the permission block; a failed keystroke or our own window in front has none there.
+  if (!['error', 'own-window'].includes(r.reason) && Date.now() - macKeyNavAt >= MAC_KEY_NAV_EVERY_MS) {
+    macKeyNavAt = Date.now();
+    openSettingsTab('mac-permissions');
+  }
+  return { ok: false, blocked: true, reason: r.reason, app: r.app };
+}
+let macroDepth = 0;   // >0 while runAction walks a macro's steps (only changes the notice's wording)
+async function macPasteTile(value) {
+  if (typeof value !== 'string' || value === '') return;
+  setupMacPaste();
+  const r = await macPaste.pasteTile(value);
+  return r.ok ? r : macKeyBlocked('paste', r, macroDepth > 0);
+}
+async function macKeyStep(kind, value) {
+  if (typeof value !== 'string' || value === '') return;
+  setupMacPaste();
+  const what = kind === 'key' ? 'press ' + value : 'type the text';
+  const g = macPaste.keyAccess();
+  if (!g.ok) return macKeyBlocked(what, g, macroDepth > 0);
+  // Allowed by the add-on's check; the keys themselves still go through robotjs (its delivery to an app
+  // chosen under 27.3 is not established; see the handoff).
+  const sent = kind === 'key' ? mediaKeys.tapCombo(value) : mediaKeys.typeString(value);
+  return sent ? { ok: true } : macKeyBlocked(what, { reason: 'error' }, macroDepth > 0);
+}
 // Paste-text tile: write the configured text to the Windows clipboard, then synthesize Ctrl+V into the
 // active foreground window. Clipboard.writeText is built into Electron; the Ctrl+V keystroke uses the
 // existing media-keys backend (robotjs via @jitsi/robotjs). Note: this overwrites the user's clipboard.
@@ -3813,7 +3861,7 @@ function createWelcomeWindow() {
 
 // Settings tabs a message may open directly (T.J.'s rule: take the user to the setting,
 // never tell them where it is). Each id is a tab in config.js's settings view.
-const OPENABLE_SETTINGS_TABS = ['ttsstt', 'hardware-typing'];   // 'hardware-typing': Hardware, scrolled to Typing (Linux)
+const OPENABLE_SETTINGS_TABS = ['ttsstt', 'hardware-typing', 'mac-permissions'];   // 'hardware-typing': Hardware → Typing (Linux); 'mac-permissions': Hardware → macOS permissions
 // Opens (or raises) the editor on one Settings tab. False for an id that isn't allowlisted.
 function openSettingsTab(tab) {
   if (!OPENABLE_SETTINGS_TABS.includes(tab)) return false;
@@ -5856,7 +5904,14 @@ app.whenReady().then(async () => {
   // opens the setup window. null off the Mac, so the line isn't drawn.
   ipcMain.handle('getLucidPaste', (e) => (isFrom(e, configWin) && macPaste ? { method: lucidPasteMethod(), permission: macPaste.permission(), busy: lucidBusy() } : null));
   ipcMain.handle('openLucidPasteSetup', (e) => { if (!isFrom(e, configWin) || !pasteSetup || lucidBusy()) return false; pasteSetup.open(false); return true; });
-  ipcMain.handle('getMacPermissions', (e) => { if (!isFrom(e, configWin)) return null; return macPermissions.status(); });
+  ipcMain.handle('getMacPermissions', async (e) => {
+    if (!isFrom(e, configWin)) return null;
+    const st = await macPermissions.status();
+    // Keystrokes into other apps (paste tiles, macro keys/text, hands-free paste): the add-on's answer,
+    // which tells "every app" from "the apps you chose" (macOS 27.3+); the Accessibility check can't.
+    if (st && st.supported) { setupMacPaste(); st.keystrokes = macPaste.permission(); st.keystrokesCanPrompt = !!macPaste.canPrompt(); }
+    return st;
+  });
   ipcMain.handle('requestMacPermission', (e, kind) => { if (!isFrom(e, configWin)) return { ok: false, reason: 'unauthorized' }; return macPermissions.request(String(kind || '')); });
   ipcMain.handle('openMacPrivacyPane', (e, kind) => { if (!isFrom(e, configWin)) return false; return macPermissions.openSettings(String(kind || '')); });
   ipcMain.handle('openWelcome', (e) => { if (!isFrom(e, configWin)) return false; createWelcomeWindow(); return true; });
