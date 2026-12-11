@@ -23,8 +23,8 @@ const opened = [];
 test.afterEach(() => { for (const close of opened.splice(0)) close(); });
 
 // native: what the add-on answers (null = it can't be loaded). grids: the saved pages.
-function rig({ native = { permission: () => 'not-granted' }, grids = [{ id: 'p', kind: 'app', app: 'lucidtype', options: {} }] } = {}) {
-  const c = { windows: [], pages: 0, oldKeys: 0, keys: 0, clip: [], saves: 0 };
+function rig({ version = '1.0.2-beta.8', native = { permission: () => 'not-granted' }, grids = [{ id: 'p', kind: 'app', app: 'lucidtype', options: {} }] } = {}) {
+  const c = { windows: [], pages: 0, oldKeys: 0, keys: 0, clip: [], saves: 0, opened: [] };
   class Win extends EventEmitter {
     constructor() { super(); this.webContents = Object.assign(new EventEmitter(), { send() {}, setWindowOpenHandler() {} }); c.windows.push(this); }
     static getFocusedWindow() { return null; }
@@ -36,14 +36,14 @@ function rig({ native = { permission: () => 'not-granted' }, grids = [{ id: 'p',
     LTM, console: { log() {} }, path, setTimeout: f => f(), process: { platform: 'darwin' },
     require: id => (id === './macPaste' ? { createMacPaste: o => createMacPaste({ ...o, platform: 'darwin', selfPid: 7, setTimeout: f => f(), load: () => { if (!addon) throw new Error('not built'); return addon; } }) } : require(path.join(__dirname, '..', 'app', id))),
     config: { grids }, LUCIDTYPE_DEFAULTS: { ...LTM.DEFAULTS }, saveConfig: () => { c.saves++; return true; }, refreshTray() {},
-    BrowserWindow: Win, nativeTheme: {}, app: { getPath: () => '/Applications/Bedrock Panel.app/Contents/MacOS/x' },
+    BrowserWindow: Win, nativeTheme: {}, app: { getPath: () => '/Applications/Bedrock Panel.app/Contents/MacOS/x', getVersion: () => version }, URL, shell: { openExternal: u => { c.opened.push(u); return Promise.resolve(); } },
     screen: { getCursorScreenPoint: () => ({}), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 800 } }) },
-    macPermissions: { openSettings: () => { c.pages++; } }, openExternalUrl() {},
+    macPermissions: { openSettings: () => { c.pages++; } },
     clipboardWrite: t => { c.clip.push(t); return Promise.resolve(); },
     mediaKeys: { pasteReadiness: () => ({ ok: true }), pasteShortcut: () => { c.oldKeys++; return true; } },
     lucidDictation: { dictating: false, isDictating() { return this.dictating; } }, lucidHandsfree: null,
   });
-  const fns = ['lucidtypeGrid', 'lucidtypeSettings', 'lucidMode', 'mergeLiveLucidOptions', 'setLucidOption', 'pasteAtCursor', 'lucidPasteMethod', 'setLucidPasteMethod', 'setupMacPaste', 'lucidBusy', 'offerPasteSetup', 'onLucidMessageAction'];
+  const fns = ['lucidtypeGrid', 'lucidtypeSettings', 'lucidMode', 'mergeLiveLucidOptions', 'setLucidOption', 'pasteAtCursor', 'lucidPasteMethod', 'setLucidPasteMethod', 'setupMacPaste', 'lucidBusy', 'allowedExternalUrl', 'openExternalUrl', 'offerPasteSetup', 'onLucidMessageAction'];
   vm.runInContext('let macPaste = null, pasteSetup = null, lucidPasteDraft = null, pasteOfferPending = false;\n' + fns.map(lift).join('\n') + '\nsetupMacPaste();', ctx);
   let cb, stopped;
   ctx.lucidHandsfree = createHandsfree({
@@ -136,4 +136,14 @@ test('a LucidType page that isn\'t saved yet: the choice holds, and the first sa
   const again = { grids: [{ kind: 'app', app: 'lucidtype', options: { pasteMethod: 'clipboard' } }] };
   r.ctx.mergeLiveLucidOptions(r.ctx.config, again);
   assert.equal(again.grids[0].options.pasteMethod, '');
+});
+
+test('Download opens this version\'s own page, never "latest" (the older stable one for a beta user)', () => {
+  for (const [version, page] of [['1.0.2-beta.8', '/tag/v1.0.2-beta.8'], ['1.0.1', '/tag/v1.0.1'], ['not a version', '']]) {
+    const r = rig({ native: null, version });
+    r.ctx.setLucidOption('dictationMode', 'raw');   // switched on with the add-on missing: the window opens
+    r.c.windows[0].webContents.emit('ipc-message', {}, 'paste-setup-button', 'download');
+    assert.deepEqual(r.c.opened, ['https://github.com/TeeJS/bedrock-panel/releases' + page]);
+    r.close();
+  }
 });

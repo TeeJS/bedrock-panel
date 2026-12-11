@@ -92,7 +92,7 @@ function createPasteSetup({ BrowserWindow, screen, macPaste, getMethod, setMetho
   function open(takeThere) {
     if (win && !win.isDestroyed()) { win.show(); push(); }
     else {
-      const width = 460, height = 520;
+      const width = 460, height = 560;
       const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
       win = new BrowserWindow({
         width, height, x: wa.x + wa.width - width - 24, y: wa.y + 24, title: 'Pasting',

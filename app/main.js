@@ -2600,7 +2600,7 @@ function setupMacPaste() {
     setMethod: setLucidPasteMethod,
     busy: lucidBusy,
     openPage: () => macPermissions.openSettings('accessibility'),
-    openDownload: () => openExternalUrl('https://github.com/TeeJS/bedrock-panel/releases/latest'),
+    openDownload: () => openExternalUrl(require('./updater').releasePageUrl(app.getVersion()) || 'https://github.com/TeeJS/bedrock-panel/releases'),
     location: () => appLocation(path.resolve(app.getPath('exe'), '..', '..', '..'), app.getPath('home')),
     dark: () => nativeTheme.shouldUseDarkColors });
 }

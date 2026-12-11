@@ -24,7 +24,8 @@
   .foot { margin-top:auto; display:flex; justify-content:flex-end; gap:8px; }
   button { font:inherit; padding:6px 14px; border-radius:7px; border:1px solid var(--line); background:transparent; color:var(--fg); }
   button:disabled { opacity:.5; }
-  #busy { color:var(--warn); margin:8px 0 0; }
+  .act { display:flex; align-items:center; gap:12px; margin:0 0 12px; }
+  #busy { color:var(--warn); }
   button.primary { background:var(--acc); border-color:var(--acc); color:var(--acc-fg); font-weight:600; }
 </style>
 </head>
@@ -34,8 +35,7 @@
 <div id="need">
   <div id="status" role="status"></div>
   <ol id="steps"></ol>
-  <div id="busy">Finish dictating first.</div>
-  <div id="buttons"></div>
+  <div class="act"><div id="buttons"></div><div id="busy">Finish dictating first.</div></div>
 </div>
 <div class="foot"><button id="done">Done</button></div>
 <script src="lucidtype-paste.js"></script>
