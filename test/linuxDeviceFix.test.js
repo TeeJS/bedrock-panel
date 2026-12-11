@@ -100,10 +100,42 @@ hshNobody('helper: a failing trigger is exit 13', () => {
   assert.strictEqual(runHelper(h, { PKEXEC_UID: '65534' }).status, 13);
 });
 
-hsh('shipped helper parses and is not group/other-writable', () => {
+hsh('shipped helper parses as bash', () => {
+  // Syntax only. The developer checkout's file mode depends on the tester's umask and proves nothing about
+  // the installed helper; the installed mode is set by the package's postinst, checked below.
   const f = path.join(__dirname, '..', 'packaging', 'linux', 'grant-uinput.sh');
   assert.strictEqual(spawnSync('/bin/bash', ['-n', f]).status, 0);
-  assert.strictEqual(fs.statSync(f).mode & 0o022, 0);
+});
+
+// ---- packaging artifact: the installed helper's mode, produced by the package's own postinst ----
+// Runs the postinst's helper block (no system install) into a staging root and checks the RESULTING files.
+// By default it uses the repo's packaging/linux files. For a build-only check of a real .deb, extract it and
+// point these at the extracted tree (see the room/README command):
+//   BEDROCK_DEB_POSTINST = <control dir>/postinst     BEDROCK_DEB_ROOT = <data dir> (contains "opt/Bedrock Panel")
+// `install` is shimmed only to drop -o/-g (chown needs root); the modes come from the postinst's own -m flags,
+// under a deliberately loose umask.
+hsh('packaging artifact: the postinst leaves a 0755 helper and dir and a 0644 policy, whatever the umask', () => {
+  const linux = path.join(__dirname, '..', 'packaging', 'linux');
+  const postinst = fs.readFileSync(process.env.BEDROCK_DEB_POSTINST || path.join(linux, 'after-install.sh'), 'utf8');
+  const at = postinst.indexOf('# ---- Bedrock Panel: "Fix typing access" helper');
+  assert.ok(at >= 0, 'the postinst has no typing-access helper block');
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'postinst-stage-'));
+  made.push(stage);
+  const opt = path.join(stage, 'opt', 'Bedrock Panel');
+  fs.mkdirSync(opt, { recursive: true });
+  const from = process.env.BEDROCK_DEB_ROOT ? path.join(process.env.BEDROCK_DEB_ROOT, 'opt', 'Bedrock Panel') : linux;
+  for (const f of ['grant-uinput.sh', 'com.bedrockpanel.grant-uinput.policy']) fs.copyFileSync(path.join(from, f), path.join(opt, f));
+  // A built .deb has the product name filled in; the repo template still has the placeholder.
+  const block = postinst.slice(at).replace(/\/opt\/(\$\{sanitizedProductName\}|Bedrock Panel)/g, opt).replace(/'\/usr\//g, "'" + stage + '/usr/');
+  const shim = 'install() { local a=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; command install "${a[@]}"; }\n';
+  const r = spawnSync('/bin/bash', ['-c', 'umask 0002\nset -e\n' + shim + block], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const mode = p => fs.statSync(p).mode & 0o7777;
+  const dir = path.join(stage, 'usr', 'libexec', 'bedrock-panel');
+  assert.strictEqual(path.posix.join('/usr/libexec/bedrock-panel', 'grant-uinput'), HELPER, 'the runner looks where the postinst installs');
+  assert.strictEqual(mode(dir), 0o755);
+  assert.strictEqual(mode(path.join(dir, 'grant-uinput')), 0o755);
+  assert.strictEqual(mode(path.join(stage, 'usr', 'share', 'polkit-1', 'actions', 'com.bedrockpanel.grant-uinput.policy')), 0o644);
 });
 
 test('the runner and the helper agree on the one fixed path', () => {
