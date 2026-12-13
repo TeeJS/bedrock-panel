@@ -53,6 +53,16 @@ function analysisTimeoutMs(inputChars) {
 //     this is "sandboxed, no MCP, agent features off", not an observed refusal to use tools.
 // Exported so the tests pin the exact child-process arguments.
 const CLAUDE_ISOLATION_ARGS = Object.freeze(['--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence']);
+// Claude model for analysis (settings.meeting.analysisClaudeModel). '' = no --model flag, so the CLI
+// uses the account / ~/.claude/settings.json default — which is whatever the user picked for their
+// interactive sessions and may be a model with a tight usage limit. Aliases only, the same list as
+// the AI Voice picker (CLAUDE_VOICE_MODEL_PICKS; a test keeps them equal): an unknown value is
+// ignored rather than passed, because an invalid --model fails every job in a batch.
+const CLAUDE_ANALYSIS_MODELS = Object.freeze(['', 'fable', 'opus', 'sonnet']);
+function claudeModelArgs(model) {
+  const m = String(model || '').trim().toLowerCase();
+  return m && CLAUDE_ANALYSIS_MODELS.includes(m) ? ['--model', m] : [];
+}
 
 // Appended by code to WHATEVER analysis prompt is in use (built-in or the user's edited copy), so a
 // custom prompt keeps producing its own sections while the app still gets machine-readable facts.
@@ -280,6 +290,7 @@ function createMeetingAnalyzer(deps) {
   // Base env for the `claude` spawn; main injects getClaudeEnv (adds the optional Auth-tab token).
   const getClaudeEnv = deps.getClaudeEnv || (() => process.env);
   const claudeHasToken = deps.claudeHasToken || (() => false);   // token-aware sign-in error text
+  const resolveClaudeModel = deps.resolveClaudeModel || (() => '');   // '' = CLI default (no --model)
   const findCodexExe = deps.findCodexExe || require('./codexvoice-session').findCodexExe;
   const findCopilotExe = deps.findCopilotExe || require('./copilotvoice-session').findCopilotExe;
   // promptPath may be a function (main.js prefers the user's editable copy in userData over the
@@ -1569,7 +1580,9 @@ function createMeetingAnalyzer(deps) {
     // `claude -p` with no positional prompt reads the whole prompt from stdin; response on stdout.
     // CLAUDE_ISOLATION_ARGS is what makes "tools denied" true (see the constant for the smoke test).
     // getClaudeEnv() carries the optional Auth-tab token (CLAUDE_CODE_OAUTH_TOKEN) when one is set.
-    return runProc(exe, ['-p'].concat(CLAUDE_ISOLATION_ARGS), input, false, timeoutMs, getClaudeEnv()).then(r => r.stdout);
+    // The model is read per job, so a change in the editor applies to the rest of a running batch.
+    const args = ['-p'].concat(CLAUDE_ISOLATION_ARGS, claudeModelArgs(resolveClaudeModel()));
+    return runProc(exe, args, input, false, timeoutMs, getClaudeEnv()).then(r => r.stdout);
   }
 
   async function runCodex(input, timeoutMs) {
@@ -1740,4 +1753,4 @@ function createMeetingAnalyzer(deps) {
   return { start, getState, result, clearQueue, onOutcome, applyProposed, isBusy };
 }
 
-module.exports = { createMeetingAnalyzer, slimTranscript, highlightsBlock, analysisTimeoutMs, subjectFromAnalysis, titleFromSubject, CLAUDE_ISOLATION_ARGS, CODEX_ISOLATION_ARGS };
+module.exports = { createMeetingAnalyzer, slimTranscript, highlightsBlock, analysisTimeoutMs, subjectFromAnalysis, titleFromSubject, CLAUDE_ISOLATION_ARGS, CODEX_ISOLATION_ARGS, CLAUDE_ANALYSIS_MODELS, claudeModelArgs };

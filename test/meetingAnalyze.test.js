@@ -9,7 +9,7 @@ const { PassThrough } = require('node:stream');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createMeetingAnalyzer, slimTranscript, highlightsBlock, CLAUDE_ISOLATION_ARGS, CODEX_ISOLATION_ARGS } = require('../app/meetingAnalyze');
+const { createMeetingAnalyzer, slimTranscript, highlightsBlock, CLAUDE_ISOLATION_ARGS, CODEX_ISOLATION_ARGS, CLAUDE_ANALYSIS_MODELS, claudeModelArgs } = require('../app/meetingAnalyze');
 const { normalizeOwuiUrl } = require('../app/owuiClient');
 // Meeting files start with a YAML frontmatter block; these tests check the human body the AI wrote.
 function bodyOf(text) {
@@ -234,6 +234,26 @@ async function drained(an, timeoutMs = 3000) {
     await new Promise(r => setTimeout(r, 20));
   }
 }
+
+test('claude route: a picked model adds --model after the isolation args', async () => {
+  const s = setup(() => ({ stdout: '# Meeting Analysis\nok', code: 0 }), 'claude', null, { resolveClaudeModel: () => 'sonnet' });
+  assert.equal(s.an.start('m.json').ok, true);
+  await drained(s.an);
+  assert.deepEqual(s.spawns[0].args, ['-p', ...CLAUDE_ISOLATION_ARGS, '--model', 'sonnet']);
+});
+
+test('claudeModelArgs: blank or unknown models pass no --model', () => {
+  assert.deepEqual(claudeModelArgs(''), []);
+  assert.deepEqual(claudeModelArgs(undefined), []);
+  assert.deepEqual(claudeModelArgs('claude-opus-5-5'), []);   // full ids are not on the alias list
+  assert.deepEqual(claudeModelArgs('haiku'), []);
+  assert.deepEqual(claudeModelArgs(' Opus '), ['--model', 'opus']);
+});
+
+test('analysis model list matches the AI Voice Claude model list', () => {
+  const { CLAUDE_VOICE_MODEL_PICKS } = require('../app/claudevoice-adapter');
+  assert.deepEqual([...CLAUDE_ANALYSIS_MODELS], CLAUDE_VOICE_MODEL_PICKS);
+});
 
 test('claude route: -p, transcript on stdin, stdout filed as .md', async () => {
   const s = setup(() => ({ stdout: '# Meeting Analysis\nok', code: 0 }), 'claude');
