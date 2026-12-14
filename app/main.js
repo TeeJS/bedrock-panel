@@ -2517,8 +2517,11 @@ async function meetingActionInner(platform, action) {
 // Settings live under config.settings.meeting (global, like config.settings.monitor) so auto-record
 // works regardless of which app the panel is showing — the meeting page's per-grid options only
 // exist while it's the active app, which is useless for background recording.
-const MEETING_DEFAULTS = { folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: process.platform === 'darwin' ? 'local' : 'server', analysisAi: 'claude', analysisClaudeModel: '', micDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' };
+const MEETING_DEFAULTS = { folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: process.platform === 'darwin' ? 'local' : 'server', analysisAi: 'claude', analysisClaudeModel: '', analysisCodexModel: '', analysisCopilotModel: '', micDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' };
 function meetingSettings() { return Object.assign({}, MEETING_DEFAULTS, (config.settings || {}).meeting || {}); }
+// The Codex / Copilot model lists behind Settings > Meeting > "Codex model" / "Copilot model", asked
+// from the CLIs themselves and remembered for ten minutes (shared by the editor and the analyzer).
+const analysisModelCatalog = require('./analysisModels').createAnalysisModelCatalog();
 // ---- Software-wide audio defaults (Settings > General > Audio) ----
 // One default mic + speaker for the whole app, stored as device LABELS ('' = OS system default) --
 // same label-persistence rationale as the per-app pickers (Chromium salts deviceIds per origin, and
@@ -4969,6 +4972,9 @@ app.whenReady().then(async () => {
         foldersError: () => meetingFoldersError(),   // re-checked when a queued job starts (settings can change mid-batch)
         resolveAi: () => meetingSettings().analysisAi,
         resolveClaudeModel: () => meetingSettings().analysisClaudeModel,   // '' = Claude CLI default
+        resolveCodexModel: () => meetingSettings().analysisCodexModel,     // '' = Codex CLI default
+        resolveCopilotModel: () => meetingSettings().analysisCopilotModel, // '' = Copilot CLI default
+        listAnalysisModels: ai => analysisModelCatalog.list(ai),           // live list: a removed model falls back to the default
         resolveOwui: owuiSettings,
         getClaudeEnv: () => getClaudeEnv(),                       // optional Auth-tab Claude token
         claudeHasToken: () => !!claudeAuthSettings().token,       // token-aware sign-in error text
@@ -5743,6 +5749,14 @@ app.whenReady().then(async () => {
   });
   // Settings → Meeting: the three stage folders as typed; '' when they are distinct and not nested.
   ipcMain.handle('meetingFoldersCheck', (e, fields) => isFrom(e, configWin) ? meetingFoldersCheck(fields) : '');
+  // Model list for the Meeting tab's Codex / Copilot model picker. Never throws: the editor shows
+  // the error text under the picker and keeps "Default" selectable.
+  ipcMain.handle('meetingAnalysisModels', async (e, ai, refresh) => {
+    if (!isFrom(e, configWin)) return { ok: false, error: 'not allowed', models: [] };
+    if (ai !== 'codex' && ai !== 'copilot') return { ok: true, models: [] };
+    try { return { ok: true, models: await analysisModelCatalog.list(ai, { refresh: !!refresh }) }; }
+    catch (err) { return { ok: false, error: String((err && err.message) || err), models: [] }; }
+  });
   // Settings → Meeting: after a save that changed a stage folder, offer to move the files that are
   // still in the old one. `before` = the three fields as last saved (blank = default).
   ipcMain.handle('meetingMovePlan', (e, before) => isFrom(e, configWin) ? meetingMovePlan(before) : { ok: false, error: 'not allowed' });

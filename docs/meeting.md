@@ -137,8 +137,9 @@ less than 25 seconds of you talking, are not judged.
   (flat, newest first) with **Analyze** and **Delete** (two-tap; removes that transcript's exact
   set, refused while it is analyzing or queued), plus **Select all / Analyze selected**. Analysis
   runs the chosen **Analysis AI** (Settings → Meeting: Claude, ChatGPT Codex, or GitHub Copilot —
-  the locally installed CLI, using its own login — Claude on the **Claude model** picked there,
-  else the CLI's own default — run so nothing said in a meeting can reach a
+  the locally installed CLI, using its own login, on the **Claude model**, **Codex model** or
+  **Copilot model** picked there, else the CLI's own default — run so nothing said in a meeting
+  can reach a
   shell: Claude with every tool, MCP server and customization disabled; Codex in a read-only
   sandbox with no MCP servers and its browser, computer-use and apps features off — or **Open
   WebUI**, your own server via the Auth-tab connection with a slimmed `Speaker: text` transcript)

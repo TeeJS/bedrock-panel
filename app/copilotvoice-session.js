@@ -516,7 +516,14 @@ function runCopilotBatchPrompt({ cwd, text, model, timeoutMs, log, spawn, exe })
       .then(result => {
         const sessionId = result && result.sessionId;
         if (!sessionId) throw new Error('no session id in session/new response');
-        return (model ? send('session/set_config_option', { sessionId, configId: 'model', type: 'value_id', value: model }).catch(e => say('model set failed: ' + e.message)) : Promise.resolve())
+        // A model this session does not offer is not set at all (the session keeps its default):
+        // session/new lists what is available, so a removed model never reaches the prompt.
+        let useModel = model || '';
+        if (useModel) {
+          const offered = require('./analysisModels').shapeCopilotModels(result);
+          if (offered.length && !offered.some(m => m.id === useModel)) { say('model ' + useModel + ' is not offered by Copilot — using its default'); useModel = ''; }
+        }
+        return (useModel ? send('session/set_config_option', { sessionId, configId: 'model', type: 'value_id', value: useModel }).catch(e => say('model set failed: ' + e.message)) : Promise.resolve())
           .then(() => sessionId);
       })
       .then(sessionId => send('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }))

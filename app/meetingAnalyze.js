@@ -128,6 +128,14 @@ if (STRUCTURED_TAIL_INSTRUCTION_CLASSIC === STRUCTURED_TAIL_INSTRUCTION || /Tran
   || !STRUCTURED_TAIL_INSTRUCTION_CLASSIC.includes('<!-- BEDROCK-STRUCTURED v' + STRUCTURED_TAIL_VERSION + ' -->')) {
   throw new Error('meetingAnalyze: the Classic structured-tail instruction no longer derives from the Minutes one — update STRUCTURED_TAIL_INSTRUCTION_CLASSIC');
 }
+// Codex / Copilot model for analysis (settings.meeting.analysisCodexModel / analysisCopilotModel).
+// '' = the CLI's own default, as before. Unlike Claude these have no fixed aliases, so the editor
+// offers the CLI's live list (analysisModels.js) and the pick is checked against that list again
+// when a job starts: a model the CLI no longer offers is dropped (the job runs on the default and
+// the log says so) rather than passed, because an invalid model fails every job in a batch. When
+// the list cannot be fetched the saved pick is trusted -- it came from a live list. safeModelId
+// guards the command line (codex is spawned through the shell).
+const { safeModelId } = require('./analysisModels');
 const CODEX_ISOLATION_ARGS = Object.freeze(['--sandbox', 'read-only', '--ephemeral', '-c', 'mcp_servers={}',
   '--disable', 'browser_use', '--disable', 'computer_use', '--disable', 'apps']);
 // Work bounds: a transcript past this is refused up front (one call cannot cover it honestly), and
@@ -291,6 +299,10 @@ function createMeetingAnalyzer(deps) {
   const getClaudeEnv = deps.getClaudeEnv || (() => process.env);
   const claudeHasToken = deps.claudeHasToken || (() => false);   // token-aware sign-in error text
   const resolveClaudeModel = deps.resolveClaudeModel || (() => '');   // '' = CLI default (no --model)
+  const resolveCodexModel = deps.resolveCodexModel || (() => '');     // '' = CLI default (no -m)
+  const resolveCopilotModel = deps.resolveCopilotModel || (() => ''); // '' = CLI default (no model set)
+  // (ai) -> Promise<[{ id }]>: the CLI's live model list. Optional; without it a pick is trusted.
+  const listAnalysisModels = deps.listAnalysisModels || null;
   const findCodexExe = deps.findCodexExe || require('./codexvoice-session').findCodexExe;
   const findCopilotExe = deps.findCopilotExe || require('./copilotvoice-session').findCopilotExe;
   // promptPath may be a function (main.js prefers the user's editable copy in userData over the
@@ -1585,8 +1597,27 @@ function createMeetingAnalyzer(deps) {
     return runProc(exe, args, input, false, timeoutMs, getClaudeEnv()).then(r => r.stdout);
   }
 
+  // The model to pass for this job: '' (CLI default) unless the saved pick is a safe id that the
+  // CLI still offers. Read per job, so a change in the editor applies to the rest of a batch.
+  async function pickedModel(ai, raw) {
+    const id = safeModelId(raw);
+    if (!id) {
+      if (String(raw || '').trim()) log('analysis model ignored (' + ai + '): not a usable model id — using the CLI default');
+      return '';
+    }
+    if (!listAnalysisModels) return id;
+    let models;
+    try { models = await listAnalysisModels(ai); }
+    catch (e) { log('analysis model list unavailable (' + ai + '): ' + ((e && e.message) || e) + ' — passing the saved model ' + id); return id; }
+    if (!Array.isArray(models) || !models.length) return id;
+    if (models.some(m => m && m.id === id)) return id;
+    log('analysis model ' + id + ' is no longer offered by ' + ai + ' — using the CLI default');
+    return '';
+  }
+
   async function runCodex(input, timeoutMs) {
     if (!findCodexExe()) throw new Error('Codex CLI not found on PATH');
+    const model = await pickedModel('codex', resolveCodexModel());
     // codex exec: `-` = read instructions from stdin; --output-last-message captures just the final
     // reply (stdout carries progress noise); --skip-git-repo-check because the processed folder is
     // not a repo. shell:true because npm's codex shim is a .cmd on Windows (codexvoice-session:249).
@@ -1598,7 +1629,7 @@ function createMeetingAnalyzer(deps) {
     try {
       await fsp.mkdir(workDir, { recursive: true });
       await runProc('"' + findCodexExe() + '"',
-        ['exec', '-', '--skip-git-repo-check'].concat(CODEX_ISOLATION_ARGS, ['-C', workDir, '--output-last-message', outFile]), input, true, timeoutMs);
+        ['exec', '-', '--skip-git-repo-check'].concat(CODEX_ISOLATION_ARGS, ['-C', workDir, '--output-last-message', outFile], model ? ['-m', model] : []), input, true, timeoutMs);
       return await fsp.readFile(outFile, 'utf8');
     } finally {
       try { await fsp.unlink(outFile); } catch (e) {}
@@ -1606,12 +1637,15 @@ function createMeetingAnalyzer(deps) {
     }
   }
 
-  function runCopilot(input, timeoutMs) {
+  async function runCopilot(input, timeoutMs) {
     const exe = findCopilotExe();
-    if (!exe) return Promise.reject(new Error('Copilot CLI not found on PATH'));
+    if (!exe) throw new Error('Copilot CLI not found on PATH');
+    const model = await pickedModel('copilot', resolveCopilotModel());
     // Copilot has no plain -p-to-stdout mode -- it's an ACP JSON-RPC session (see
     // copilotvoice-session.js's runCopilotBatchPrompt), not a runProc-shaped stdin/stdout CLI.
-    return runCopilotBatchPrompt({ text: input, timeoutMs, log, spawn: spawnImpl, exe });
+    // A picked model is set on the session before the prompt; if the CLI refuses it the session
+    // stays on its default (runCopilotBatchPrompt logs "model set failed" and carries on).
+    return runCopilotBatchPrompt({ text: input, model, timeoutMs, log, spawn: spawnImpl, exe });
   }
 
   // Open WebUI analysis: one non-streaming chat completion against the shared Auth-tab
