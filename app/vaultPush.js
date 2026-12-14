@@ -10,7 +10,8 @@
 //   - git is started directly (execFile, no shell), only with the vault folder as its working
 //     directory, and only when the vault folder is itself the top of a git repository.
 //   - It never prompts. Sign-in comes from whatever the PC's Git already has saved; a refused
-//     sign-in is reported and the commit waits on this PC for the next run.
+//     sign-in is tried once more in the same run (see `net` below), and one refused twice is
+//     reported and the commit waits on this PC for the next run.
 //   - Nothing is forced, reset or rewritten. A remote change to the same file as a local one backs
 //     the merge out (git merge --abort), keeps the local commit, and is reported for a manual merge.
 //   - Runs are serialized, and a request made while one is queued joins it.
@@ -185,8 +186,25 @@ function createVaultPush(deps) {
       return fail('failed', what + ' failed' + kept + ' (' + d + ')', { waiting });
     };
 
+    // A fetch or push whose sign-in is refused is tried once more, once per run. Git tells the PC's
+    // credential helper to drop a sign-in the server refused, and a helper that can renew it
+    // without asking hands out a new one on the next call. Seen 2026-12-14 on a Gitea remote with
+    // Git Credential Manager: the saved access token lasts one hour, so the first push after a
+    // quiet hour was refused and the next one, minutes later, went through on a renewed token.
+    // A sign-in that is really gone is refused both times and reported as before. Nothing prompts.
+    let signinRetried = false;
+    const net = async args => {
+      let res = await G(args, NET_MS);
+      if (res.code !== 0 && !res.timedOut && !signinRetried && AUTH_RE.test(res.stderr)) {
+        signinRetried = true;
+        log('vault push: sign-in refused, trying once more');
+        res = await G(args, NET_MS);
+      }
+      return res;
+    };
+
     for (let attempt = 0; ; attempt++) {
-      r = await G(['fetch', '-q', remote], NET_MS);
+      r = await net(['fetch', '-q', remote]);
       if (r.code !== 0) return remoteFail('fetching from the vault\'s remote', r);
 
       let ahead, behind = 0;
@@ -220,7 +238,7 @@ function createVaultPush(deps) {
       }
 
       if (!ahead) return done('up-to-date', { pulled, committed });
-      r = await G(['push', '-q', remote, 'HEAD:' + mergeRef], NET_MS);
+      r = await net(['push', '-q', remote, 'HEAD:' + mergeRef]);
       if (r.code === 0) return done('pushed', { pushed: ahead, pulled, committed });
       if (attempt === 0 && REJECT_RE.test(r.stderr)) continue;   // the remote moved between fetch and push: once more
       return remoteFail('pushing the vault', r);

@@ -153,6 +153,54 @@ test('sign-in refused: the error is reported, the commit stays, and the next run
   assert.equal(vp.getState().ok, true);                        // the earlier failure no longer shows
 });
 
+// The first-push-after-a-quiet-hour case: the saved sign-in is refused once, and the same git
+// command works when it is run again (the credential helper has renewed it by then).
+const REFUSED = { code: 128, stderr: "remote: Failed to authenticate user\nfatal: Authentication failed for 'https://git.example.test/meetings.git/'\n" };
+const starts = (calls, cmd) => calls.filter(c => c.args.includes(cmd)).length;
+
+test('sign-in refused once: the same run tries again and pushes, for a fetch and for a push', opt, async () => {
+  for (const cmd of ['fetch', 'push']) {
+    const r = repos();
+    const logs = [];
+    const { vp, calls, setIntercept } = pusher(r, { log: m => logs.push(m) });
+    let refused = 0;
+    setIntercept(args => (args.includes(cmd) && refused++ === 0) ? REFUSED : null);
+    fs.writeFileSync(path.join(r.vault, 'one.md'), 'one\n');
+    const res = await vp.request();
+    assert.equal(res.ok, true, cmd);
+    assert.equal(res.state, 'pushed', cmd);
+    assert.equal(res.pushed, 1, cmd);
+    assert.deepEqual(remoteFiles(r), ['README.md', 'one.md']);
+    assert.equal(starts(calls, cmd), 2, cmd);                        // the refused one, then the one that worked
+    assert.equal(starts(calls, cmd === 'fetch' ? 'push' : 'fetch'), 1, cmd);
+    assert.deepEqual(logs, ['vault push: sign-in refused, trying once more', 'vault push: pushed (1 commit)']);
+  }
+});
+
+test('sign-in refused every time: one retry per run, then it is reported', opt, async () => {
+  const r = repos();
+  const { vp, calls, setIntercept } = pusher(r);
+  setIntercept(args => args.includes('fetch') ? REFUSED : null);
+  fs.writeFileSync(path.join(r.vault, 'one.md'), 'one\n');
+  const res = await vp.request();
+  assert.equal(res.state, 'signin');
+  assert.equal(res.waiting, 1);
+  assert.equal(starts(calls, 'fetch'), 2);                           // tried twice, not more
+  assert.equal(starts(calls, 'push'), 0);
+
+  // The retry is spent on the fetch, so a push refused in the same run is reported at once.
+  const r2 = repos();
+  const p2 = pusher(r2);
+  let fetches = 0;
+  p2.setIntercept(args => (args.includes('fetch') && fetches++ === 0) || args.includes('push') ? REFUSED : null);
+  fs.writeFileSync(path.join(r2.vault, 'one.md'), 'one\n');
+  const res2 = await p2.vp.request();
+  assert.equal(res2.state, 'signin');
+  assert.equal(starts(p2.calls, 'fetch'), 2);
+  assert.equal(starts(p2.calls, 'push'), 1);
+  assert.equal(remoteCount(r2), 1);
+});
+
 test('remote unreachable: the error is reported, the commit stays, and the next run pushes it', opt, async () => {
   const r = repos();
   const { vp } = pusher(r);

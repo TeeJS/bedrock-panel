@@ -46,6 +46,8 @@ Automated (`npm test`, using a throwaway local git remote):
   says a merge is needed.
 - Sign-in refused or remote unreachable: the panel shows the error, the commit stays on the PC, and
   the next export pushes both.
+- Sign-in refused once: the same run tries again and pushes. Refused every time: one retry, then
+  the error is shown (added 2026-12-14).
 - The vault folder is not a git repo, or Git is not installed: the export still succeeds and the
   panel says why nothing was pushed.
 - Setting off: no git process is started.
@@ -66,6 +68,11 @@ minute.
 - The push result is shown on the meeting panel beside the Obsidian export status. It is not
   written into the meeting file, because that would change the file it just committed.
 - Waiting commits are also pushed when Bedrock starts.
+- A fetch or push whose sign-in is refused is tried once more in the same run (added 2026-12-14).
+  On the work PC, Git Credential Manager signs in to Gitea with a token that lasts one hour and
+  renews it only after the server has refused the old one, so the first push after a quiet hour
+  failed and the next export's push worked (7 times between 2026-12-05 and 2026-12-14). Bedrock
+  still stores and asks for nothing: the second try uses whatever Git hands out.
 - This reverses the Oct 27 rule "Bedrock must not run git" (T.J., 2026-11-04).
 
 ## Decisions for T.J.
