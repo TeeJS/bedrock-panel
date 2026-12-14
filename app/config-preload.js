@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld('bedrockConfig', {
   installRepoPersona(src, id, replace) { return ipcRenderer.invoke('installRepoPersona', src, id, replace); },
   checkPersonaUpdates() { return ipcRenderer.invoke('checkPersonaUpdates'); },
   meetingFoldersCheck(fields) { return ipcRenderer.invoke('meetingFoldersCheck', fields); },
+  meetingAnalysisModels(ai, refresh) { return ipcRenderer.invoke('meetingAnalysisModels', ai, !!refresh); },
   // Meeting folder changed → offer to move the old folder's files (plan, then run by its token).
   meetingMovePlan(before) { return ipcRenderer.invoke('meetingMovePlan', before); },
   meetingMoveRun(token) { return ipcRenderer.invoke('meetingMoveRun', token); },

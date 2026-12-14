@@ -194,7 +194,7 @@ function fakeCopilotAcpSpawnFactory(spawns, opts) {
     proc.stderr = new PassThrough();
     proc.stdin = new PassThrough();
     proc.kill = () => {};
-    const rec = { cmd, args, opts: spawnOpts, calls: [], responses: [] };
+    const rec = { cmd, args, opts: spawnOpts, calls: [], responses: [], configSets: [] };
     spawns.push(rec);
     let buf = '';
     const write = obj => proc.stdout.write(JSON.stringify(obj) + '\n');
@@ -208,8 +208,8 @@ function fakeCopilotAcpSpawnFactory(spawns, opts) {
         if (m.method == null && m.id != null) { rec.responses.push(m); continue; }   // client's reply to a server request
         rec.calls.push(m.method);
         if (m.method === 'initialize') { write({ jsonrpc: '2.0', id: m.id, result: {} }); continue; }
-        if (m.method === 'session/new') { write({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'test-session' } }); continue; }
-        if (m.method === 'session/set_config_option') { write({ jsonrpc: '2.0', id: m.id, result: {} }); continue; }
+        if (m.method === 'session/new') { write({ jsonrpc: '2.0', id: m.id, result: Object.assign({ sessionId: 'test-session' }, opts.models ? { models: { availableModels: opts.models } } : {}) }); continue; }
+        if (m.method === 'session/set_config_option') { rec.configSets.push(m.params); write({ jsonrpc: '2.0', id: m.id, result: {} }); continue; }
         if (m.method === 'session/prompt') {
           if (opts.requestPermission) {
             // Server-initiated permission request offering ONLY allow options — the batch client
@@ -253,6 +253,71 @@ test('claudeModelArgs: blank or unknown models pass no --model', () => {
 test('analysis model list matches the AI Voice Claude model list', () => {
   const { CLAUDE_VOICE_MODEL_PICKS } = require('../app/claudevoice-adapter');
   assert.deepEqual([...CLAUDE_ANALYSIS_MODELS], CLAUDE_VOICE_MODEL_PICKS);
+});
+
+test('codex route: a picked model the CLI offers adds -m after the other args', async () => {
+  const asked = [];
+  const s = setup(() => ({ outFile: 'codex analysis', code: 0 }), 'codex', null, {
+    resolveCodexModel: () => 'gpt-5.6-luna',
+    listAnalysisModels: async ai => { asked.push(ai); return [{ id: 'gpt-6-astra' }, { id: 'gpt-5.6-luna' }]; },
+  });
+  s.an.start('m.json');
+  await drained(s.an);
+  const a = s.spawns[0].args;
+  assert.deepEqual(asked, ['codex']);
+  assert.deepEqual(a.slice(-2), ['-m', 'gpt-5.6-luna']);
+  assert.deepEqual(a.slice(3, 3 + CODEX_ISOLATION_ARGS.length), [...CODEX_ISOLATION_ARGS]);   // isolation untouched
+});
+
+test('codex route: no -m for Default, a model no longer offered, or an unsafe id', async () => {
+  const list = async () => [{ id: 'gpt-6-astra' }];
+  for (const [pick, why] of [['', 'default'], ['gpt-retired', 'not offered'], ['x; calc', 'unsafe'], ['x&calc', 'unsafe']]) {
+    const s = setup(() => ({ outFile: 'ok', code: 0 }), 'codex', null, { resolveCodexModel: () => pick, listAnalysisModels: list });
+    s.an.start('m.json');
+    await drained(s.an);
+    assert.equal(s.spawns[0].args.includes('-m'), false, why);
+    assert.equal(s.an.getState().failed, 0, why);   // the job still runs, on the CLI default
+  }
+});
+
+test('codex route: when the list cannot be fetched, or is empty, the saved model is still passed', async () => {
+  for (const listAnalysisModels of [async () => { throw new Error('codex app-server down'); }, async () => [], undefined]) {
+    const s = setup(() => ({ outFile: 'ok', code: 0 }), 'codex', null, Object.assign({ resolveCodexModel: () => 'gpt-5.6-luna' }, listAnalysisModels ? { listAnalysisModels } : {}));
+    s.an.start('m.json');
+    await drained(s.an);
+    assert.deepEqual(s.spawns[0].args.slice(-2), ['-m', 'gpt-5.6-luna']);
+  }
+  // An unsafe id is never passed, even with no list to check against.
+  const s = setup(() => ({ outFile: 'ok', code: 0 }), 'codex', null, { resolveCodexModel: () => 'x | calc' });
+  s.an.start('m.json');
+  await drained(s.an);
+  assert.equal(s.spawns[0].args.includes('-m'), false);
+});
+
+test('copilot route: a picked model is set on the session before the prompt; one not offered is skipped', async () => {
+  const run = async (pick, models) => {
+    const processed = fs.mkdtempSync(path.join(os.tmpdir(), 'oqx-an-copm-'));
+    fs.writeFileSync(path.join(processed, 'm.json'), JSON.stringify({ segments: [] }));
+    const spawns = [];
+    const an = createMeetingAnalyzer({
+      resolveFolders: () => ({ unprocessed: processed, processed }),
+      resolveAi: () => 'copilot', resolveCopilotModel: () => pick,
+      spawn: fakeCopilotAcpSpawnFactory(spawns, { text: '# Meeting Analysis\nnotes', models }),
+      findClaudeExe: () => null, findCodexExe: () => null, findCopilotExe: () => 'copilot.cmd',
+    });
+    assert.equal(an.start('m.json').ok, true);
+    await drained(an);
+    assert.equal(an.getState().failed, 0);
+    return spawns[0];
+  };
+  const offered = [{ modelId: 'auto', name: 'Auto' }, { modelId: 'model-one', name: 'Model One' }];
+  const set = await run('model-one', offered);
+  assert.deepEqual(set.calls, ['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
+  assert.deepEqual(set.configSets, [{ sessionId: 'test-session', configId: 'model', type: 'value_id', value: 'model-one' }]);
+  assert.deepEqual((await run('model-retired', offered)).calls, ['initialize', 'session/new', 'session/prompt']);
+  assert.deepEqual((await run('', offered)).calls, ['initialize', 'session/new', 'session/prompt']);
+  // A session that lists nothing cannot be checked against: the saved model is still set.
+  assert.deepEqual((await run('model-one', null)).configSets.map(c => c.value), ['model-one']);
 });
 
 test('claude route: -p, transcript on stdin, stdout filed as .md', async () => {

@@ -210,6 +210,14 @@ Recording and transcription for the Meeting panel (details in [meeting.md](meeti
   this PC (`"model"` in `~/.claude/settings.json`, else the account default) and analysis shares
   that model's usage limit: hitting it fails every meeting in a batch. Pick a model here to keep
   analysis independent of your interactive default. Applies from the next job, even mid-batch.
+- **Codex model** / **Copilot model** (shown when Analysis AI is **ChatGPT Codex** or **GitHub
+  Copilot**) — **Default**, or one of the models that CLI offers. The list is asked from the CLI
+  itself when you open the tab (a few seconds), so it always matches your account. **Default**
+  passes no model: Codex uses the one in its own settings (`model` in `~/.codex/config.toml`),
+  Copilot chooses for itself. A picked model the CLI later stops offering is shown as **no longer
+  offered** and analysis runs on the default instead of failing. If the CLI gives no list (not
+  installed, or not signed in) only **Default** is offered. Applies from the next job, even
+  mid-batch.
 - **Warn if others are silent** — minutes into a call with nobody else heard before Bedrock Panel warns
   that it isn't recording the other people (default 2, 0 = never). See [meeting.md](meeting.md).
 - **Auto-record / Call apps / Stop after silence / Echo-gate** — unchanged recording
@@ -451,8 +459,9 @@ One connection shared by the meeting **Analysis AI** (Meeting tab) and the
 - **Default model** — used wherever no per-page model is picked. Enter the model's **ID** (shown in
   grey beside its name under Workspace → Models, e.g. `basis-admin` for "ERP Admin"); Open WebUI
   matches IDs, not display names. AI Voice pages (Model button) and LucidType (**Override model**)
-  can pick their own model; meeting analysis on Open WebUI can't (its **Claude model** setting is
-  for the Claude CLI only), so when **Meeting → Analysis AI** is
+  can pick their own model; meeting analysis on Open WebUI can't (the Meeting tab's **Claude
+  model**, **Codex model** and **Copilot model** settings are for those CLIs only), so when
+  **Meeting → Analysis AI** is
   **Open WebUI** it always uses this default — a general model suits that better than a
   tool-heavy workspace model.
 - **Test connection** — saves any pending edits, then hits `/api/models` and reports the live

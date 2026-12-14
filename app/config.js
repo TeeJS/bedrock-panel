@@ -4802,7 +4802,7 @@ function makeSettingsTabQueue(go) {
     const th = currentTheme();
     // Meeting recording settings (config.settings.meeting) — global so auto-record works regardless of
     // which app the panel is showing. Same shape as MEETING_DEFAULTS in main.js.
-    const currentMe = () => Object.assign({ folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: IS_MAC ? 'local' : 'server', analysisAi: 'claude', analysisClaudeModel: '', micDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' }, (config.settings || {}).meeting || {}, ((config.settings || {}).meeting || {}).busyMqttBaseTopic === 'open-quake' ? { busyMqttBaseTopic: 'bedrock-panel' } : {});
+    const currentMe = () => Object.assign({ folder: '', transcribedFolder: '', processedFolder: '', processedByDate: false, transcribeUrl: '', transcribeEngine: IS_MAC ? 'local' : 'server', analysisAi: 'claude', analysisClaudeModel: '', analysisCodexModel: '', analysisCopilotModel: '', micDevice: '', echoGate: false, silenceStopMin: 0, remoteWarnMin: 2, autoRecord: false, recordApps: 'Zoom.exe,Teams.exe,ms-teams.exe', outlookEnabled: false, meetingInfoSource: 'classic', outlookAccount: '', outlookCalendar: 'Calendar', outlookSkipPrefixes: 'Canceled:', transcribeThreshold: '', myName: '', separateRecurring: false, appendMeetingName: false, noteStyle: 'classic', separateTranscript: false, useDetailsFolder: false, transcribeHooksEnabled: false, preTranscribeCmd: '', postTranscribeCmd: '', taskListEnabled: false, taskListFolder: '', joplinEnabled: false, joplinUrl: '', joplinToken: '', joplinNotebook: 'NW Pipe', obsidianEnabled: false, obsidianVault: '', obsidianPush: false, slideCaptureEnabled: false, slideAutoStartOnSelect: false, slideNotifications: true, slideHotkeyToggle: 'Ctrl+Alt+S', slideHotkeySelect: 'Ctrl+Alt+W', slideHotkeyManual: 'Ctrl+Alt+C', slideAppFilter: '', slideIdleStopMin: 30, highlightEnabled: false, panelsOpen: '', largeRecordButton: false, busyEnabled: false, busyApps: 'Zoom.exe,Teams.exe,ms-teams.exe,Webex.exe,slack.exe,Discord.exe', busyOnRecording: true, busyOffDelaySec: 5, busyLightEnabled: false, busyLightBusyColor: '#ff0000', busyLightFreeColor: '#00ff00', busyLightBrightness: 100, busyManualColor: '#a020f0', busyLightFreeOff: false, busySchedEnabled: false, busySchedDays: '1,2,3,4,5', busySchedStart: '08:00', busySchedEnd: '17:00', busySchedPerDay: false, busySchedTimes: {}, busyWledEnabled: false, busyWledHost: '', zoomUseDefaults: true, zoomMute: 'alt+a', zoomVideo: 'alt+v', zoomAccept: 'control+shift+a', zoomDecline: 'control+shift+d', zoomLeave: 'alt+q', busyMqttEnabled: false, busyMqttUrl: '', busyMqttUser: '', busyMqttPassword: '', busyMqttBaseTopic: 'bedrock-panel', castEnabled: false, castHost: '', castPort: 6980, castStream: 'MeetingAudio' }, (config.settings || {}).meeting || {}, ((config.settings || {}).meeting || {}).busyMqttBaseTopic === 'open-quake' ? { busyMqttBaseTopic: 'bedrock-panel' } : {});
     const me = currentMe();
     // Day set for the busylight schedule. Built here so the markup below stays readable; the empty
     // guard matters because ''.split(',') yields [''] and Number('') is 0, which would silently
@@ -5071,6 +5071,9 @@ ${IS_MAC ? `
             `<option value="${v}" ${(me.analysisClaudeModel || '') === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></div>
       <p class="hint" id="meClaudeModelHint" style="${['codex', 'copilot', 'owui'].includes(me.analysisAi) ? 'display:none' : ''}">Default follows the model set for Claude Code on this PC, so analysis shares that model's usage limit. Pick one here to keep meeting analysis on its own model.</p>
+      <div class="row" id="meCliModelRow" style="${['codex', 'copilot'].includes(me.analysisAi) ? '' : 'display:none'}"><label id="meCliModelLabel">${me.analysisAi === 'copilot' ? 'Copilot model' : 'Codex model'}</label>
+        <select id="meCliModel" style="flex:1"></select></div>
+      <p class="hint" id="meCliModelHint" style="${['codex', 'copilot'].includes(me.analysisAi) ? '' : 'display:none'}"></p>
       <details class="hint"><summary>What turns a transcript into meeting notes on the Analysis screen.</summary> The CLIs use their own login — no API key needed. Open WebUI runs against the connection on the Auth tab (URL, API key, and default model set there).</details>
       <div class="row" style="margin-top:12px"><label>Analysis prompt</label>
         <button id="meEditPrompt" type="button">Edit prompt file</button></div>
@@ -7161,14 +7164,52 @@ ${!IS_WINDOWS ? '' : `            <div class="row" style="margin-top:12px"><labe
         };
         renderSpeakers();
       }
-      document.getElementById('meAnalysisAi').onchange = e => {
-        saveMe({ analysisAi: e.target.value });
-        // The Claude model only applies to the Claude backend.
-        const show = e.target.value === 'claude' ? '' : 'none';
-        document.getElementById('meClaudeModelRow').style.display = show;
-        document.getElementById('meClaudeModelHint').style.display = show;
+      // The model row follows Analysis AI: Claude has a fixed list (its own row); Codex and Copilot
+      // share one row filled from the CLI's live model list; Open WebUI has none (Auth tab model).
+      const CLI_MODEL = {
+        codex: { key: 'analysisCodexModel', name: 'Codex', label: 'Codex model',
+          hint: "Default follows the model set in Codex's own settings, so analysis shares that model's usage limit. Pick one here to keep meeting analysis on its own model." },
+        copilot: { key: 'analysisCopilotModel', name: 'Copilot', label: 'Copilot model',
+          hint: 'Default lets Copilot choose the model. Pick one here to keep meeting analysis on a specific model.' },
       };
+      let cliModelAsk = 0;   // only the newest lookup may fill the list (Analysis AI can change mid-lookup)
+      const fillCliModels = (ai, models, note) => {
+        const spec = CLI_MODEL[ai], sel = document.getElementById('meCliModel');
+        const saved = String(currentMe()[spec.key] || '');
+        const opt = (value, text, disabled) => { const o = document.createElement('option'); o.value = value; o.textContent = text; if (disabled) o.disabled = true; return o; };
+        sel.replaceChildren(opt('', 'Default (' + spec.name + ' setting)'));
+        (models || []).forEach(m => sel.appendChild(opt(m.id, m.label)));
+        // A saved pick the CLI does not list stays visible, so it is never silently replaced.
+        if (saved && !(models || []).some(m => m.id === saved)) sel.appendChild(opt(saved, models ? saved + ' — no longer offered, Default is used' : saved));
+        if (!models) sel.appendChild(opt('__loading', 'Loading models…', true));
+        sel.value = saved;
+        document.getElementById('meCliModelHint').textContent = note || spec.hint;
+      };
+      const syncAnalysisModel = async ai => {
+        const isCli = !!CLI_MODEL[ai], isClaude = !isCli && ai !== 'owui';
+        document.getElementById('meClaudeModelRow').style.display = isClaude ? '' : 'none';
+        document.getElementById('meClaudeModelHint').style.display = isClaude ? '' : 'none';
+        document.getElementById('meCliModelRow').style.display = isCli ? '' : 'none';
+        document.getElementById('meCliModelHint').style.display = isCli ? '' : 'none';
+        const ask = ++cliModelAsk;
+        if (!isCli) return;
+        const spec = CLI_MODEL[ai];
+        document.getElementById('meCliModelLabel').textContent = spec.label;
+        fillCliModels(ai, null, 'Asking the ' + spec.name + ' CLI for its models…');
+        let r;
+        try { r = await configApi.meetingAnalysisModels(ai); } catch (e) { r = { ok: false, error: String((e && e.message) || e), models: [] }; }
+        if (ask !== cliModelAsk || !document.getElementById('meCliModel')) return;   // superseded, or the tab was left
+        const saved = String(currentMe()[spec.key] || '');
+        const keeps = saved ? ' The saved model stays selected.' : ' Analysis uses ' + spec.name + "'s default model.";
+        if (!r || !r.ok) fillCliModels(ai, [], "Couldn't get the model list from the " + spec.name + ' CLI (' + ((r && r.error) || 'no answer') + ').' + keeps);
+        else if (!r.models.length) fillCliModels(ai, [], 'The ' + spec.name + ' CLI listed no models. It may not be signed in: sign in to the ' + spec.name + ' CLI (' + ai + ' login), then open this tab again.' + keeps);
+        else fillCliModels(ai, r.models);
+        if ((!r || !r.ok || !r.models.length) && saved) { const sel = document.getElementById('meCliModel'); [...sel.options].forEach(o => { if (o.value === saved) o.textContent = saved; }); }
+      };
+      document.getElementById('meAnalysisAi').onchange = e => { saveMe({ analysisAi: e.target.value }); syncAnalysisModel(e.target.value); };
       document.getElementById('meClaudeModel').onchange = e => saveMe({ analysisClaudeModel: e.target.value });
+      document.getElementById('meCliModel').onchange = e => { const spec = CLI_MODEL[document.getElementById('meAnalysisAi').value]; if (spec) saveMe({ [spec.key]: e.target.value }); };
+      syncAnalysisModel(document.getElementById('meAnalysisAi').value);
       // --- Busy status ---
       const busyDeps = document.getElementById('meBusyDeps');
       const syncBusyEnabled = on => { if (busyDeps) busyDeps.style.display = on ? '' : 'none'; };
