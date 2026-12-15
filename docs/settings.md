@@ -384,6 +384,12 @@ Recording and transcription for the Meeting panel (details in [meeting.md](meeti
     Meeting panel as **Vault push: …** and as a warning on the analysis, and the commit
     waits on the PC. The next export, and the next start of Bedrock, push everything
     still waiting.
+  - **A refused sign-in is tried once more** in the same push before it is reported. Some
+    saved sign-ins expire (a Gitea server's lasts one hour) and Git renews them on the
+    second try, so the first push after a quiet hour no longer shows a warning. The log
+    says `vault push: sign-in refused, trying once more`. A sign-in that is refused both
+    times is reported as above; sign in again by running `git push` in the vault folder
+    from a terminal.
   - The push result is not written into the meeting file.
 - **Advanced → Create Joplin notes for analyses** — after each analysis, creates a note
   in Joplin through the **Joplin API URL** (the Web Clipper service of Joplin Desktop,
