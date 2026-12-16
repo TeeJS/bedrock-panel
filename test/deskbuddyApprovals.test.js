@@ -24,7 +24,7 @@ function board(extra) {
 test('a ticket shows the agent, project and exact command', () => {
   const t = board();
   t.open('codex');
-  assert.deepStrictEqual(t.b.list(), [{ id: 't1', agent: 'Codex', project: 'open-quake', tool: 'Bash', detail: 'npm test', canAllow: true, reason: '' }]);
+  assert.deepStrictEqual(t.b.list(), [{ id: 't1', agent: 'Codex', project: 'open-quake', folder: 'D:\\Github\\open-quake', tool: 'Bash', detail: 'npm test', canAllow: true, reason: '' }]);
 });
 
 test('a tap answers once; a second tap does nothing', () => {
@@ -74,14 +74,53 @@ test('a full board passes new requests back to the computer', () => {
   assert.deepStrictEqual(t.answers, [null]);
 });
 
-test('answered on the computer: only the matching ticket in that session is dropped', () => {
+test('answered on the computer: only the matching ticket is dropped', () => {
   const t = board();
-  t.open(); t.open('claude', hook({ session_id: 's2' }));
-  assert.strictEqual(t.b.resolvedElsewhere('s2', 'Bash', { command: 'npm test' }), true);
-  assert.deepStrictEqual(t.b.list().map(x => x.id), ['t1']);
-  assert.strictEqual(t.b.resolvedElsewhere('s1', 'Bash', { command: 'other' }), false);
-  t.b.endSession('s1');
+  t.open('claude', hook({ prompt_id: 'p2' })); t.open('codex', hook({ turn_id: 'p2' }));
+  const done = hook({ prompt_id: 'p2' });
+  assert.strictEqual(t.b.resolvedElsewhere('claude', hook({ prompt_id: 'p1' })), false, 'late event from an earlier turn');
+  assert.strictEqual(t.b.resolvedElsewhere('claude', hook()), false, 'no turn id');
+  assert.strictEqual(t.b.resolvedElsewhere('claude', hook({ prompt_id: 'p2', session_id: '' })), false);
+  assert.strictEqual(t.b.resolvedElsewhere('claude', hook({ prompt_id: 'p2', tool_input: { command: 'other' } })), false);
+  assert.strictEqual(t.b.resolvedElsewhere('claude', done), true);
+  assert.deepStrictEqual(t.b.list().map(x => x.id), ['t2'], 'same session id on the other agent stays');
+  t.b.endSession('claude', 's1'); t.b.endSession('codex', '');
+  assert.strictEqual(t.b.list().length, 1);
+  t.b.endSession('codex', 's1');
   assert.strictEqual(t.b.list().length, 0);
+});
+
+test('a request without a session or folder gets no ticket', () => {
+  const t = board();
+  assert.strictEqual(t.open('claude', hook({ session_id: '' })), null);
+  assert.strictEqual(t.open('claude', hook({ cwd: undefined })), null);
+  assert.deepStrictEqual(t.answers, [null, null]);
+});
+
+test('same-named projects show different folders; an over-long folder blocks Allow', () => {
+  const t = board();
+  t.open('claude', hook({ cwd: 'D:\\a\\web' })); t.open('claude', hook({ cwd: 'D:\\b\\web' }));
+  const id = t.open('claude', hook({ cwd: 'D:\\' + 'deep\\'.repeat(20) + 'web' }));
+  const [one, two, long] = t.b.list();
+  assert.notStrictEqual(one.folder, two.folder);
+  assert.strictEqual(long.canAllow, false);
+  assert.strictEqual(t.b.decide(id, 'allow'), false);
+});
+
+test('hidden context, wide gaps and secrets block Allow', () => {
+  const cases = [
+    { command: 'ls', dangerouslyDisableSandbox: true },
+    { command: 'ls', cwd: 'C:\\' },
+    { command: 'echo hi\t\t\t; rm -rf .' },
+    { command: 'echo hi        ; rm -rf .' },
+    { command: 'x'.repeat(45) + '\n' + 'y'.repeat(45) },
+    { command: 'curl -H "Authorization: Bearer abc" https://x.test' },
+    { command: 'curl https://x.test/p?key=abc' },
+  ];
+  for (const input of cases) assert.strictEqual(describeAction('Bash', input).canAllow, false, input.command);
+  assert.strictEqual(describeAction('Bash', cases[5]).detail, '(hidden)');
+  assert.strictEqual(describeAction('WebFetch', { url: 'https://u:p@x.test/a?b=1' }).detail, 'https://x.test/a');
+  assert.strictEqual(describeAction('Bash', { command: 'npm test', description: 'run tests', run_in_background: false }).canAllow, true);
 });
 
 test('Allow is withheld when the whole action cannot be shown', () => {
