@@ -785,11 +785,11 @@ async function handler(req, res) {
     let message; try { message = await readJsonBody(req, 64 * 1024); } catch (e) { res.writeHead(400); res.end(); return; }
     let onClose = () => {};
     res.on('close', () => { if (!res.writableEnded) onClose(); });
-    onClose = deskBuddy.handle(message, (status, body) => {
+    onClose = deskBuddy.handle(message, (status, body, extra) => {
       if (res.writableEnded || res.destroyed) return;
-      res.writeHead(status, body ? headers('application/json; charset=utf-8') : {});
+      res.writeHead(status, Object.assign(body ? headers('application/json; charset=utf-8') : {}, extra));
       res.end(body ? JSON.stringify(body) : undefined);
-    });
+    }, req.headers['mcp-session-id']);
     return;
   }
   if (url === '/discord') {

@@ -568,7 +568,7 @@
   panelApi.onBuddyTickets(list => {
     const t = list && list[0];
     const id = t ? t.id : null;
-    if (id !== ticketId) ticketPressed = null;
+    if (id !== ticketId) { ticketPressed = null; fingerPress = null; }
     ticketId = id;
     ticket.classList.toggle('show', !!t);
     if (!t) return;
@@ -589,30 +589,38 @@
   }
   // The panel's own touch screen arrives as raw points, not DOM events, so the ticket is hit-tested
   // here. What a finger is on is decided when it first lands: a ticket that appears under a resting
-  // finger is not pressed.
-  let fingerDown = false, fingerOnTicket = false, fingerPress = null, fingerAt = null, fingerIdle = null;
+  // finger is not pressed. The answer is given on lift, on the same button; sliding off, a second
+  // finger or the page menu opening calls it off. Silence counts as a lift only while this screen
+  // has never been seen to report one (action 0).
+  let fingerDown = false, fingerOnTicket = false, fingerPress = null, fingerAt = null, fingerIdle = null, liftsReported = false;
   const inside = (p, x, y, el) => p.x >= x && p.x < x + el.offsetWidth && p.y >= y && p.y < y + el.offsetHeight;
   const buttonAt = p => Array.from(ticket.querySelectorAll('button')).find(b =>
     !b.hidden && inside(p, ticket.offsetLeft + ticket.clientLeft + b.offsetLeft, ticket.offsetTop + ticket.clientTop + b.offsetTop, b));
-  function liftFinger() {
+  function liftFinger(at) {
     clearTimeout(fingerIdle);
     if (!fingerDown) return;
     fingerDown = false;
     const pressed = fingerPress; fingerPress = null;
-    if (pressed && fingerAt && buttonAt(fingerAt) === pressed.button) answerTicket(pressed, pressed.button);
+    if (pressed && at && !selOpen && !introOpen && buttonAt(at) === pressed.button) answerTicket(pressed, pressed.button);
   }
   function ticketTouch(pts) {
-    const p = pts.find(q => q.action === 1);
-    if (!p) { const owned = fingerOnTicket; liftFinger(); return owned; }
-    fingerAt = { x: p.x, y: 480 - p.y };
+    const down = pts.filter(q => q.action === 1);
+    const stage = q => ({ x: q.x, y: 480 - q.y });
+    if (!down.length) {
+      const up = pts.find(q => q.action === 0), owned = fingerOnTicket;
+      if (up) { liftsReported = true; liftFinger(stage(up)); }
+      return owned;
+    }
+    fingerAt = stage(down[0]);
     if (!fingerDown) {
       fingerDown = true;
       fingerOnTicket = !selOpen && !introOpen && ticket.classList.contains('show') && inside(fingerAt, ticket.offsetLeft, ticket.offsetTop, ticket);
       const button = fingerOnTicket ? buttonAt(fingerAt) : null;
       fingerPress = button ? { id: ticketId, button } : null;
     }
+    if (fingerPress && (down.length > 1 || selOpen || introOpen || buttonAt(fingerAt) !== fingerPress.button)) fingerPress = null;
     clearTimeout(fingerIdle);
-    fingerIdle = setTimeout(liftFinger, 140);   // finger lifted without an explicit up frame
+    fingerIdle = setTimeout(() => liftFinger(liftsReported ? null : fingerAt), 140);
     return fingerOnTicket;
   }
   ticket.querySelectorAll('button').forEach(button => {
