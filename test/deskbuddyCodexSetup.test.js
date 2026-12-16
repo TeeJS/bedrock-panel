@@ -170,4 +170,3 @@ test('after a failed first setup, the next one still counts as first', t => {
   fs.renameSync = rename;
   assert.strictEqual(h.sync().installed, true);
 });
-
