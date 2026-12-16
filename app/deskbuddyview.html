@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Desk Buddy</title>
+<style>
+  :root { --bg:#05080d; --fg:#e8eef6; --muted:#9fb3c8; }
+  body.light { --bg:#e6ecf3; --fg:#12202c; --muted:#566573; }
+  html, body { margin: 0; width: 100%; height: 100%; }
+  body { background: var(--bg); color: var(--fg); overflow: hidden; user-select: none; font-family: "Segoe UI", system-ui, sans-serif; }
+  /* The approval ticket is drawn by the panel over the right half, so the page keeps to the left. */
+  main { box-sizing: border-box; width: 44%; height: 100%; padding: 0 48px; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+  h1 { margin: 0; font-size: 48px; }
+  p { margin: 0; font-size: 28px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <main>
+    <h1>Desk Buddy</h1>
+    <p>Approval requests show here.</p>
+  </main>
+</body>
+</html>

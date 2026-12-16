@@ -65,7 +65,7 @@
      page is gone). 44px is right for a volume glyph, far too big for a sentence. */
   #vol.notice { font-size: 26px; max-width: 62%; line-height: 1.35; text-align: center; }
   /* dial selector */
-  #selector { position: absolute; inset: 0; background: var(--overlay); display: none;
+  #selector { position: absolute; inset: 0; z-index: 18; background: var(--overlay); display: none;
     flex-direction: column; align-items: center; justify-content: center; color: var(--txt); }
   #selector.open { display: flex; }
   .seltitle { font-size: 30px; color: var(--accent); letter-spacing: 2px; margin-bottom: 8px; }
@@ -106,6 +106,25 @@
   html.swmode #swpages { display: inline-flex; align-items: center; justify-content: center; }
   html.paneslot #swpages { display: none !important; }   /* a pane slot shows a fixed page — no selector */
   html.swmode .selitem { cursor: pointer; }
+  /* Desk Buddy approval ticket: drawn by the panel itself, above the page's webview */
+  #ticket { position: absolute; top: 24px; right: 28px; width: 1000px; height: 432px; z-index: 15; display: none;
+    box-sizing: border-box; padding: 18px 36px; border-radius: 22px; border: 6px solid #c99a55; background: #f6ead0; color: #2b1b12;
+    flex-direction: column; justify-content: space-between; }
+  #ticket.show { display: flex; }
+  #ticket .tk-head { font-size: 38px; font-weight: 700; display: flex; justify-content: space-between; gap: 20px; }
+  #ticket .tk-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #ticket .tk-head span:last-child { font-size: 26px; font-weight: 400; align-self: center; white-space: nowrap; }
+  #ticket .tk-folder { font-size: 24px; color: #6b4a30; white-space: pre; overflow: hidden; }
+  /* 44 monospace characters by 3 lines, matching LINE_CHARS in deskbuddy/approvals.js */
+  #ticket .tk-detail { font: 34px/44px Consolas, Menlo, monospace; width: 45ch; height: 132px; overflow: hidden; white-space: pre-wrap;
+    word-break: break-all; background: #2b1b12; color: #ffe4b0; border-radius: 12px; padding: 10px 18px; box-sizing: content-box; }
+  #ticket .tk-reason { font-size: 24px; color: #8e2f3c; min-height: 32px; }
+  #ticket .tk-buttons { display: flex; gap: 20px; }
+  #ticket button { flex: 1; height: 84px; border: 0; border-radius: 16px; font: 700 34px 'Segoe UI', system-ui, sans-serif; color: #fff; cursor: pointer; }
+  #ticket button[data-choice="allow"] { background: #2f7d4f; }
+  #ticket button[data-choice="deny"] { background: #8e2f3c; }
+  #ticket button[data-choice="computer"] { background: #2f4a6b; }
+  #ticket button[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -114,6 +133,17 @@
     <webview id="web" src="about:blank" partition="persist:dashboards"></webview>
     <div id="webgrid"></div>
     <div id="vol">🔊</div>
+    <div id="ticket" role="dialog" aria-label="Approval request">
+      <div class="tk-head"><span class="tk-title"></span><span class="tk-more"></span></div>
+      <div class="tk-folder"></div>
+      <div class="tk-detail"></div>
+      <div class="tk-reason"></div>
+      <div class="tk-buttons">
+        <button type="button" data-choice="allow">Allow once</button>
+        <button type="button" data-choice="deny">Deny</button>
+        <button type="button" data-choice="computer">On computer</button>
+      </div>
+    </div>
     <div id="selector"><div class="seltitle">SELECT PAGE</div><div class="selwheel"><div id="selitems"></div></div><div class="selhint">rotate to choose · press to select</div></div>
     <div id="intro">
       <div class="introicon">🔘</div>

@@ -39,6 +39,10 @@ Included apps:
   plain chat against your **Open WebUI** server or **any OpenAI-compatible API** (OpenAI,
   DeepSeek, OpenRouter, LiteLLM/Ollama — your own key). Add multiple pages with different
   backends; each keeps its own session and settings.
+- **Desk Buddy** — answer **Claude Code** and **Codex** shell command requests from the panel
+  (**Allow once**, **Deny**, **On computer**). Turn each agent on in the page's own options.
+  Requests only wait while the page is on screen. **Allow once** appears only when the whole
+  command fits; keep the prompt on your computer as the fallback.
 - **[Meeting](meeting.md)** — one-tap mute/video/accept/decline/leave for Zoom and Teams,
   no keyboard or mouse.
 - **Microsoft 365** — an installable community drop-in with a read-only dashboard: your profile,

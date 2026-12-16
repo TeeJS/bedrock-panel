@@ -6153,6 +6153,27 @@
     "options": []
   },
   {
+    "id": "desk-buddy",
+    "name": "Desk Buddy",
+    "description": "Approve Codex and Claude Code requests from the panel",
+    "file": "deskbuddyview.html",
+    "served": true,
+    "options": [
+      {
+        "key": "approveCodex",
+        "label": "Approve Codex here",
+        "type": "bool",
+        "help": "Adds Bedrock Panel to Codex's settings (the old files are backed up). After saving, close and reopen Codex and trust the Bedrock Panel hook under Settings > Hooks. If the panel crashes, another program on this computer could answer in its place until you restart it."
+      },
+      {
+        "key": "approveClaude",
+        "label": "Approve Claude Code here",
+        "type": "bool",
+        "help": "Adds Bedrock Panel to Claude Code's settings while the panel is running (the old file is backed up) and removes it when you quit. If Claude Code is already open and nothing shows, reopen it. So old requests clear, Claude Code also sends the panel, on this computer only, what each command printed and its last reply; the panel does not keep them. If the panel crashes, another program on this computer could answer in its place until you restart it."
+      }
+    ]
+  },
+  {
     "id": "pages",
     "name": "Pages",
     "description": "Tap-to-navigate menu of all panel pages",

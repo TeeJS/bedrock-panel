@@ -287,6 +287,7 @@
     });
   }
   panelApi.onTouch(pts => {
+    if (ticketTouch(pts)) return;   // a touch that starts on the approval ticket belongs to the ticket
     if (introOpen) { if (pts.some(p => p.action === 1)) dismissIntro(); return; }   // any tap dismisses the intro
     if (selOpen) return; // ignore touch while picking a page
     const p = pts.find(p => p.action === 1) || pts[0]; if (!p) return;
@@ -552,3 +553,82 @@
     clearTimeout(volT); volT = setTimeout(() => { vol.style.opacity = 0; vol.classList.remove('notice'); }, 2800);
   }
   panelApi.onNotice(flashNotice);
+
+  // ---- Desk Buddy approval ticket ----
+  // A tap counts only if the finger went down and came up on the same button of the same ticket, so a
+  // request that arrives under a falling finger can't be answered by it.
+  const ticket = document.getElementById('ticket');
+  const part = cls => ticket.querySelector(cls);
+  let ticketId = null, ticketPressed = null;
+  // "Allow" needs the whole folder and action on screen; wide characters can clip what fits by count.
+  const ticketClipped = () => ['.tk-folder', '.tk-detail'].some(cls => {
+    const el = part(cls);
+    return el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
+  });
+  panelApi.onBuddyTickets(list => {
+    const t = list && list[0];
+    const id = t ? t.id : null;
+    if (id !== ticketId) { ticketPressed = null; fingerPress = null; }
+    ticketId = id;
+    ticket.classList.toggle('show', !!t);
+    if (!t) return;
+    const text = (cls, value) => { part(cls).textContent = value; };
+    text('.tk-title', t.agent + ' \u00b7 ' + t.project);
+    text('.tk-more', list.length > 1 ? (list.length - 1) + ' more waiting' : '');
+    text('.tk-folder', t.tool + ' in ' + t.folder);
+    text('.tk-detail', t.detail);
+    const clipped = t.canAllow && ticketClipped();
+    text('.tk-reason', clipped ? 'Does not all fit on the panel. Check it on the computer.' : t.reason);
+    part('[data-choice="allow"]').hidden = !t.canAllow || clipped;
+  });
+  // The same answer path for a finger on the panel and a mouse on the computer.
+  function answerTicket(pressed, button) {
+    if (!pressed || pressed.button !== button || !pressed.id || pressed.id !== ticketId) return;
+    if (button.hidden || (button.dataset.choice === 'allow' && ticketClipped())) return;
+    panelApi.buddyDecide(pressed.id, button.dataset.choice);
+  }
+  // The panel's own touch screen arrives as raw points, not DOM events, so the ticket is hit-tested
+  // here. What a finger is on is decided when it first lands: a ticket that appears under a resting
+  // finger is not pressed. The answer is given on lift, on the same button; sliding off, a second
+  // finger or the page menu opening calls it off. Only a reported lift (action 0) answers: silence
+  // could as well be a lost report, so it just drops the press.
+  let fingerDown = false, fingerOnTicket = false, fingerPress = null, fingerIdle = null;
+  const inside = (p, x, y, el) => p.x >= x && p.x < x + el.offsetWidth && p.y >= y && p.y < y + el.offsetHeight;
+  const buttonAt = p => Array.from(ticket.querySelectorAll('button')).find(b =>
+    !b.hidden && inside(p, ticket.offsetLeft + ticket.clientLeft + b.offsetLeft, ticket.offsetTop + ticket.clientTop + b.offsetTop, b));
+  function liftFinger(at) {
+    clearTimeout(fingerIdle);
+    if (!fingerDown) return;
+    fingerDown = false;
+    const pressed = fingerPress; fingerPress = null;
+    if (pressed && at && !selOpen && !introOpen && buttonAt(at) === pressed.button) answerTicket(pressed, pressed.button);
+  }
+  function ticketTouch(pts) {
+    const down = pts.filter(q => q.action === 1);
+    const stage = q => ({ x: q.x, y: 480 - q.y });
+    if (!down.length) {
+      const up = pts.find(q => q.action === 0), owned = fingerOnTicket;
+      if (pts.length > 1) fingerPress = null;
+      if (up) liftFinger(stage(up));
+      return owned;
+    }
+    const fingerAt = stage(down[0]);
+    if (!fingerDown) {
+      fingerDown = true;
+      fingerOnTicket = !selOpen && !introOpen && ticket.classList.contains('show') && inside(fingerAt, ticket.offsetLeft, ticket.offsetTop, ticket);
+      const button = fingerOnTicket ? buttonAt(fingerAt) : null;
+      fingerPress = button ? { id: ticketId, button } : null;
+    }
+    if (fingerPress && (down.length > 1 || pts.length > down.length || selOpen || introOpen || buttonAt(fingerAt) !== fingerPress.button)) fingerPress = null;
+    clearTimeout(fingerIdle);
+    fingerIdle = setTimeout(() => liftFinger(null), 140);
+    return fingerOnTicket;
+  }
+  ticket.querySelectorAll('button').forEach(button => {
+    button.addEventListener('pointerdown', () => { ticketPressed = { id: ticketId, button }; });
+    button.addEventListener('pointercancel', () => { ticketPressed = null; });
+    button.addEventListener('click', () => {
+      const pressed = ticketPressed; ticketPressed = null;
+      answerTicket(pressed, button);
+    });
+  });
