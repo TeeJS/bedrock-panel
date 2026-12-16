@@ -6164,6 +6164,12 @@
         "label": "Approve Codex here",
         "type": "bool",
         "help": "Adds Bedrock Panel to Codex's settings (the old files are backed up). After saving, close and reopen Codex and trust the Bedrock Panel hook under Settings > Hooks. If the panel crashes, another program on this computer could answer in its place until you restart it."
+      },
+      {
+        "key": "approveClaude",
+        "label": "Approve Claude Code here",
+        "type": "bool",
+        "help": "Adds Bedrock Panel to Claude Code's settings while the panel is running (the old file is backed up) and removes it when you quit. Claude Code picks the change up by itself. If the panel crashes, another program on this computer could answer in its place until you restart it."
       }
     ]
   },

@@ -108,7 +108,7 @@ const lucidSubscribers = new Set();   // open SSE responses for the LucidType pa
 let diagnosticsHtml = FALLBACK;
 let obsviewHtml = FALLBACK;
 let musicHtml = FALLBACK, githubHtml = FALLBACK, meetingHtml = FALLBACK, keyshortcutsHtml = FALLBACK, recorderHtml = FALLBACK, slideHtml = FALLBACK, castHtml = FALLBACK, lucidtypeHtml = FALLBACK, lucidtypeDictateHtml = FALLBACK, pagesHtml = FALLBACK, deskBuddyHtml = FALLBACK;
-let deskBuddy = null;                    // { token(), handle(message, reply, session) } -- Codex's approval hook (MCP)
+let deskBuddy = null;                    // approval hooks: { token(), handle(message, reply, session), claudeToken(), claude(hook, reply) }
 // Claude Code voice app wiring (all optional, supplied via start(opts) -- see main.js).
 // Voice-panel app registry: appId (also the URL path prefix) -> { handlers, voiceToken, htmlFile,
 // htmlContent }. `handlers` is a voicepanel-host.js handlers object; every voice app shares the
@@ -757,6 +757,7 @@ async function handler(req, res) {
     || (req.method === 'POST' && url === '/api/discord/action')
     || (req.method === 'POST' && url === '/api/obs/action')
     || (req.method === 'POST' && url === '/desk-buddy/mcp')   // Codex's approval hook (token gated below)
+    || (req.method === 'POST' && url === '/desk-buddy/claude')   // Claude Code's approval hooks (token gated below)
     || (req.method === 'POST' && url.indexOf('/api/github/') === 0)
     || (req.method === 'POST' && url.indexOf('/app-api/') === 0)   // drop-in app APIs: POST carries a body (e.g. captured audio) the query string can't
     || (req.method === 'POST' && url === '/app-host/pick-folder')  // host-mediated folder picker (POST so paths never appear in URLs)
@@ -776,16 +777,27 @@ async function handler(req, res) {
   if (url === '/keyshortcuts') return html(res, keyshortcutsHtml);
   if (url === '/pages') return html(res, pagesHtml);
   if (url === '/desk-buddy') return html(res, deskBuddyHtml);
-  // Codex's approval hook, not a browser: anything carrying browser headers is refused, and the
-  // per-install token is required. A tap on the panel is the only thing that can answer it.
-  if (url === '/desk-buddy/mcp') {
-    const token = deskBuddy && deskBuddy.token();   // null while approvals are switched off
+  // The agents' approval hooks, not a browser: anything carrying browser headers is refused, and the
+  // per-install token is required. A tap on the panel is the only thing that can answer them.
+  if (url === '/desk-buddy/mcp' || url === '/desk-buddy/claude') {
+    const claude = url === '/desk-buddy/claude';
+    const tokenOf = deskBuddy && (claude ? deskBuddy.claudeToken : deskBuddy.token);
+    const token = tokenOf && tokenOf();   // null while approvals are switched off
     if (!token) { res.writeHead(404); res.end(); return; }
     if (req.headers.origin || req.headers['sec-fetch-site'] || req.headers.authorization !== 'Bearer ' + token) { res.writeHead(403); res.end(); return; }
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
-    let message; try { message = await readJsonBody(req, 64 * 1024); } catch (e) { res.writeHead(400); res.end(); return; }
+    // Claude Code's after-a-command hook carries the command's output, so it gets more room.
+    let message; try { message = await readJsonBody(req, (claude ? 4096 : 64) * 1024); } catch (e) { res.writeHead(400); res.end(); return; }
     let onClose = () => {};
     res.on('close', () => { if (!res.writableEnded) onClose(); });
+    if (claude) {
+      onClose = deskBuddy.claude(message, body => {
+        if (res.writableEnded || res.destroyed) return;
+        res.writeHead(200, body ? headers('application/json; charset=utf-8') : {});
+        res.end(body ? JSON.stringify(body) : undefined);
+      });
+      return;
+    }
     onClose = deskBuddy.handle(message, (status, body, extra) => {
       if (res.writableEnded || res.destroyed) return;
       res.writeHead(status, Object.assign(body ? headers('application/json; charset=utf-8') : {}, extra));

@@ -255,6 +255,8 @@ const { createTicketBoard } = require('./deskbuddy/approvals');
 const { createTicketHost } = require('./deskbuddy/host');
 const { createMcpHandler } = require('./deskbuddy/mcp');
 const { syncCodex } = require('./deskbuddy/codexSetup');
+const { createClaudeHandler } = require('./deskbuddy/claude');
+const { syncClaude } = require('./deskbuddy/claudeSetup');
 const linuxPointer = require('./linuxPointer');
 const { createSecretStore } = require('./secretStore');
 const { OAuthHandler } = require('../src/auth/oauth-handler');
@@ -1727,19 +1729,20 @@ function gotoPane(id, persist) {
 // The pages currently on screen: the pane's stacked pages in pane mode, else just the active page.
 function visibleGrids() { const ap = activePaneNow(); return ap ? ap.pages : [activeGrid()]; }
 // The panel views showing a Desk Buddy page that has approvals switched on: the only ones that are
-// sent a request or may answer it.
-function buddyContents() {
+// sent a request or may answer it. option: just the pages that accept that agent.
+const BUDDY_OPTIONS = ['approveCodex', 'approveClaude'];
+const isBuddyPage = (g, option) => !!(g && g.kind === 'app' && g.app === 'desk-buddy' && g.options &&
+  (option ? [option] : BUDDY_OPTIONS).some(o => g.options[o] === true));
+function buddyContents(option) {
   if (monitorMode) return [];
-  const isBuddy = g => !!(g && g.kind === 'app' && g.app === 'desk-buddy' && g.options && g.options.approveCodex === true);
+  const isBuddy = g => isBuddyPage(g, option);
   const ap = activePaneNow();
   if (ap && paneViews.length) return paneViews.filter((v, i) => v && !v.webContents.isDestroyed() && isBuddy(ap.pages[i])).map(v => v.webContents);
   return panelWin && !panelWin.isDestroyed() && isBuddy(activeGrid()) ? [panelWin.webContents] : [];
 }
-// True only while some Desk Buddy page has approvals switched on.
-function codexApprovalsOn() {
-  return (config.grids || []).some(g => g.kind === 'app' && g.app === 'desk-buddy' && g.options && g.options.approveCodex === true);
-}
-// The secret Codex sends with approval requests. Made only once approvals are on, and kept in the
+// True only while some Desk Buddy page has approvals switched on for that agent.
+const approvalsOn = option => (config.grids || []).some(g => isBuddyPage(g, option));
+// The secret Codex and Claude Code send with approval requests. Made only once approvals are on, and kept in the
 // app's protected storage so an open Codex window stays connected across restarts. Where that storage
 // is unavailable it lives in memory only.
 let buddyTokenValue = null;
@@ -1762,10 +1765,24 @@ function publishBuddy() {
   if (!buddyContents().length) buddyBoard.cancelAll();
   buddyHost.publish();
 }
-// Keep Codex's settings in step with the Desk Buddy page option.
+// Keep the agents' settings in step with the Desk Buddy page options.
+function syncDeskBuddy(running) {
+  if (!running) buddyBoard.cancelAll();
+  syncDeskBuddyCodex(running);
+  syncDeskBuddyClaude(running);
+}
+function syncDeskBuddyClaude(running) {
+  const wanted = approvalsOn('approveClaude');
+  if (!serverPort) return;
+  const recordFile = path.join(USER_DIR, 'desk-buddy-claude.json');
+  if (!wanted && !fs.existsSync(recordFile)) return;
+  const result = syncClaude({ wanted, running, port: serverPort, token: deskBuddyToken(), recordFile });
+  if (!result.ok) notifyUser('Desk Buddy could not set up Claude Code', result.error);
+  else if (result.installed) notifyUser('Desk Buddy is connected to Claude Code', 'Requests that would ask you on the computer now show on the panel too.');
+}
 function syncDeskBuddyCodex(running) {
-  const wanted = codexApprovalsOn();
-  if (!wanted || !running) buddyBoard.cancelAll();
+  const wanted = approvalsOn('approveCodex');
+  if (!wanted && !approvalsOn('approveClaude')) buddyBoard.cancelAll();
   if (!serverPort) return;
   const recordFile = path.join(USER_DIR, 'desk-buddy-codex.json');
   if (!wanted && !fs.existsSync(recordFile)) return;
@@ -4723,7 +4740,12 @@ app.whenReady().then(async () => {
       getPages: pagesSnapshot, onGoto: gotoPageFromMenu,
       discordApp: discordAppHost,
       obsApp: obsService,
-      deskBuddy: { token: () => codexApprovalsOn() ? deskBuddyToken() : null, handle: createMcpHandler({ board: buddyBoard, available: () => buddyContents().length > 0 }).handle },
+      deskBuddy: {
+        token: () => approvalsOn('approveCodex') ? deskBuddyToken() : null,
+        handle: createMcpHandler({ board: buddyBoard, available: () => buddyContents('approveCodex').length > 0 }).handle,
+        claudeToken: () => approvalsOn('approveClaude') ? deskBuddyToken() : null,
+        claude: createClaudeHandler({ board: buddyBoard, available: () => buddyContents('approveClaude').length > 0 }).handle,
+      },
       // Voice-panel app registry: each entry gets the full /<appId>/* route surface (see
       // sysserver.js). voiceToken gates the claude approval hook's /approval-request long-poll.
       voiceApps: {
@@ -4757,7 +4779,7 @@ app.whenReady().then(async () => {
     });
     if (serverPort && serverPort !== preferredPort) { try { fs.writeFileSync(portFile, String(serverPort)); } catch (e) {} }
     ensureSystemViewPage(serverPort); ensureMusicPage(); ensureDropInDir();
-    syncDeskBuddyCodex(true);
+    syncDeskBuddy(true);
     console.log('SystemView + Music on http://127.0.0.1:' + serverPort);
 
     // Highlights ride the recorder's state edges (reset on start, auto-close + flush on stop), so
@@ -5709,7 +5731,7 @@ app.whenReady().then(async () => {
     if (githubClientChanged || githubSettingsChanged) { try { sysserver.clearGitHubCapability(); } catch (error) {} }
     if (appUpdater) appUpdater.applySettings();                 // automatic updates on/off, betas
     pushToPanel(); applyKnobSettings(); refreshTray(); applyRotationSettings(wasRot); applyFocusFollowSettings(); applyShortcuts(); applyTheme();
-    syncDeskBuddyCodex(true);
+    syncDeskBuddy(true);
     reservedDisplay.setEnabled(reservedDisplayEnabled(appSettings()));   // stays off in software mode
     if (!monitorMode) { displayArrange.setEnabled(panelFarRightEnabled(appSettings())); displayArrange.request('settings saved'); }   // macOS: (re)check the arrangement when the toggle is on
     // macOS: focusable is a window-creation option, so a changed "mouse and keyboard on the panel" toggle rebuilds the panel window.
@@ -6135,7 +6157,7 @@ app.on('window-all-closed', () => {});
 app.on('before-quit', (event) => {
   // Any quit path that did not already ask (Cmd+Q, installer, OS) is held here until confirmed.
   if (!confirmQuitIfBusy()) { event.preventDefault(); return; }
-  try { syncDeskBuddyCodex(false); } catch (e) {}   // leave nothing pointing at a closed panel
+  try { syncDeskBuddy(false); } catch (e) {}   // leave nothing pointing at a closed panel
   try { clearInterval(saverTimer); } catch (e) {}             // stop the screensaver idle check
   try { discordService.stop(); } catch (e) {}                 // close Discord IPC and cancel reconnect timers
   try { reservedDisplay.stop(); } catch (e) {}                // release WinEvent hooks and terminate the native helper

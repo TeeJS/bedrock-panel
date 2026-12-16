@@ -209,4 +209,4 @@ function syncCodex({ wanted, running, port, token, recordFile, dir }) {
   }
 }
 
-module.exports = { syncCodex, codexHome, withServer, withoutServer, editHooks, SERVER };
+module.exports = { syncCodex, codexHome, withServer, withoutServer, editHooks, SERVER, read, commit, fingerprint, isObject };
