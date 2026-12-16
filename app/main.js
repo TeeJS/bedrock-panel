@@ -254,6 +254,7 @@ const { createMediaKeys, parseCombo } = require('./mediaKeys');
 const { createTicketBoard } = require('./deskbuddy/approvals');
 const { createTicketHost } = require('./deskbuddy/host');
 const { createMcpHandler } = require('./deskbuddy/mcp');
+const { syncCodex } = require('./deskbuddy/codexSetup');
 const linuxPointer = require('./linuxPointer');
 const { createSecretStore } = require('./secretStore');
 const { OAuthHandler } = require('../src/auth/oauth-handler');
@@ -1740,6 +1741,23 @@ function deskBuddyToken() {
   const t = require('crypto').randomBytes(24).toString('hex');
   try { fs.writeFileSync(file, t, { mode: 0o600 }); } catch (e) {}
   return t;
+}
+// Keep Codex's settings in step with the Desk Buddy page option. The marker file records that THIS
+// copy of the panel set Codex up, so another copy (a test run) never removes it.
+function syncDeskBuddyCodex(running) {
+  if (!serverPort) return;
+  const marker = path.join(USER_DIR, 'desk-buddy-codex');
+  const wanted = (config.grids || []).some(g => g.kind === 'app' && g.app === 'desk-buddy' && g.options && g.options.approveCodex === true);
+  const installed = fs.existsSync(marker);
+  if (!wanted && !installed) return;
+  const result = syncCodex({ wanted, running, port: serverPort, token: deskBuddyToken() });
+  if (!result.ok) { notifyUser('Desk Buddy could not set up Codex', result.error); return; }
+  try {
+    if (wanted && !installed) {
+      fs.writeFileSync(marker, '');
+      notifyUser('Desk Buddy is connected to Codex', 'Close and reopen Codex, then trust the Bedrock Panel hook (Settings > Hooks).');
+    } else if (!wanted) fs.unlinkSync(marker);
+  } catch (e) { console.log('[desk-buddy] marker:', e.message); }
 }
 // Tell the local server which served page(s) are on screen so it runs only those pages' pollers
 // (Music now-playing) and idles the rest — no background polling while hidden.
@@ -4724,6 +4742,7 @@ app.whenReady().then(async () => {
     });
     if (serverPort && serverPort !== preferredPort) { try { fs.writeFileSync(portFile, String(serverPort)); } catch (e) {} }
     ensureSystemViewPage(serverPort); ensureMusicPage(); ensureDropInDir();
+    syncDeskBuddyCodex(true);
     console.log('SystemView + Music on http://127.0.0.1:' + serverPort);
 
     // Highlights ride the recorder's state edges (reset on start, auto-close + flush on stop), so
@@ -5675,6 +5694,7 @@ app.whenReady().then(async () => {
     if (githubClientChanged || githubSettingsChanged) { try { sysserver.clearGitHubCapability(); } catch (error) {} }
     if (appUpdater) appUpdater.applySettings();                 // automatic updates on/off, betas
     pushToPanel(); applyKnobSettings(); refreshTray(); applyRotationSettings(wasRot); applyFocusFollowSettings(); applyShortcuts(); applyTheme();
+    syncDeskBuddyCodex(true);
     reservedDisplay.setEnabled(reservedDisplayEnabled(appSettings()));   // stays off in software mode
     if (!monitorMode) { displayArrange.setEnabled(panelFarRightEnabled(appSettings())); displayArrange.request('settings saved'); }   // macOS: (re)check the arrangement when the toggle is on
     // macOS: focusable is a window-creation option, so a changed "mouse and keyboard on the panel" toggle rebuilds the panel window.
@@ -6100,6 +6120,7 @@ app.on('window-all-closed', () => {});
 app.on('before-quit', (event) => {
   // Any quit path that did not already ask (Cmd+Q, installer, OS) is held here until confirmed.
   if (!confirmQuitIfBusy()) { event.preventDefault(); return; }
+  try { buddyBoard.cancelAll(); syncDeskBuddyCodex(false); } catch (e) {}   // leave nothing pointing at a closed panel
   try { clearInterval(saverTimer); } catch (e) {}             // stop the screensaver idle check
   try { discordService.stop(); } catch (e) {}                 // close Discord IPC and cancel reconnect timers
   try { reservedDisplay.stop(); } catch (e) {}                // release WinEvent hooks and terminate the native helper

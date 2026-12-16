@@ -23,7 +23,7 @@ const REAL = ['isFrom', 'saveConfig', 'notifyEditorConfigChanged', 'activeGrid',
   'paneRebuildKey', 'meetingSettings', 'obsSettings', 'lucidtypeGrid', 'lucidtypeSettings', 'lucidMode', 'mergeLiveLucidOptions', 'setLucidOption',
   'lucidPasteMethod', 'setLucidPasteMethod', 'keepLivePasteMethod'];
 const CALLS = ['offerPasteSetup', 'pushToPanel', 'applyKnobSettings', 'refreshTray', 'applyRotationSettings', 'applyFocusFollowSettings', 'applyShortcuts', 'applyTheme',
-  'applyRunModeLive', 'applyMacSpeech', 'applyLinuxSpeech', 'applyDisplayBlocker', 'applyPaneLive', 'startMicMonitor', 'syncPortableExtractDir'];
+  'applyRunModeLive', 'applyMacSpeech', 'applyLinuxSpeech', 'applyDisplayBlocker', 'applyPaneLive', 'startMicMonitor', 'syncPortableExtractDir', 'syncDeskBuddyCodex'];
 const OBJECTS = ['oauthHandler', 'sysserver', 'reservedDisplay', 'displayArrange', 'discordAppHost', 'discordService', 'obsService'];
 
 // fail: what breaks on the next write of config.json: 'write' (the disk fills up halfway) or 'rename'.

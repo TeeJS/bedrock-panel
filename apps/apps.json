@@ -6158,7 +6158,14 @@
     "description": "Approve Codex and Claude Code requests from the panel",
     "file": "deskbuddyview.html",
     "served": true,
-    "options": []
+    "options": [
+      {
+        "key": "approveCodex",
+        "label": "Approve Codex here",
+        "type": "bool",
+        "help": "Adds Bedrock Panel to Codex's settings (the old files are backed up). After saving, close and reopen Codex and trust the Bedrock Panel hook under Settings > Hooks. If the panel crashes, another program on this computer could answer in its place until you restart it."
+      }
+    ]
   },
   {
     "id": "pages",
