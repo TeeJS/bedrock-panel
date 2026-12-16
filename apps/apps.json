@@ -6153,6 +6153,14 @@
     "options": []
   },
   {
+    "id": "desk-buddy",
+    "name": "Desk Buddy",
+    "description": "Approve Codex and Claude Code requests from the panel",
+    "file": "deskbuddyview.html",
+    "served": true,
+    "options": []
+  },
+  {
     "id": "pages",
     "name": "Pages",
     "description": "Tap-to-navigate menu of all panel pages",

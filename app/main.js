@@ -251,6 +251,9 @@ const http = require('http');
 const actionRunner = require('./actionRunner');
 const appIcon = require('./appIcon');
 const { createMediaKeys, parseCombo } = require('./mediaKeys');
+const { createTicketBoard } = require('./deskbuddy/approvals');
+const { createTicketHost } = require('./deskbuddy/host');
+const { createMcpHandler } = require('./deskbuddy/mcp');
 const linuxPointer = require('./linuxPointer');
 const { createSecretStore } = require('./secretStore');
 const { OAuthHandler } = require('../src/auth/oauth-handler');
@@ -404,6 +407,10 @@ let haCache = emptyHaCache(null, 0);
 let haRefreshInFlight = null;            // Promise — coalesces concurrent refresh requests
 let touchDown = false, touchIdle = null; // monitor-mode touch -> OS mouse button state
 let sysserver = null;                    // SystemView/Music local server (lazy-required in whenReady)
+// Desk Buddy: approval requests wait here; only a panel view showing the page sees or answers them.
+const buddyHost = createTicketHost({ getBuddyContents: buddyContents });
+const buddyBoard = createTicketBoard({ onChange: () => buddyHost.publish() });
+buddyHost.setBoard(buddyBoard);
 let serverPort = 0;                      // the local server's ephemeral port (for music-page routing)
 let config = loadConfig();
 const initialDiscordSettings = normalizeDiscordSettings((config.settings || {}).discord);
@@ -1718,6 +1725,22 @@ function gotoPane(id, persist) {
 }
 // The pages currently on screen: the pane's stacked pages in pane mode, else just the active page.
 function visibleGrids() { const ap = activePaneNow(); return ap ? ap.pages : [activeGrid()]; }
+// The panel views currently showing the Desk Buddy page.
+function buddyContents() {
+  if (monitorMode) return [];
+  const isBuddy = g => !!(g && g.kind === 'app' && g.app === 'desk-buddy');
+  const ap = activePaneNow();
+  if (ap && paneViews.length) return paneViews.filter((v, i) => v && !v.webContents.isDestroyed() && isBuddy(ap.pages[i])).map(v => v.webContents);
+  return panelWin && !panelWin.isDestroyed() && isBuddy(activeGrid()) ? [panelWin.webContents] : [];
+}
+// The secret Codex sends with approval requests. Kept across restarts so its setup stays valid.
+function deskBuddyToken() {
+  const file = path.join(USER_DIR, 'desk-buddy-token');
+  try { const t = fs.readFileSync(file, 'utf8').trim(); if (/^[0-9a-f]{48}$/.test(t)) return t; } catch (e) {}
+  const t = require('crypto').randomBytes(24).toString('hex');
+  try { fs.writeFileSync(file, t, { mode: 0o600 }); } catch (e) {}
+  return t;
+}
 // Tell the local server which served page(s) are on screen so it runs only those pages' pollers
 // (Music now-playing) and idles the rest — no background polling while hidden.
 function syncPollers(g) {
@@ -1855,6 +1878,7 @@ async function pushToPanel() {
       v.webContents.send('grid', await resolveGridIcons(g));
       if (i === 0) v.webContents.send('gridList', { grids: paneList(), activeId: ap.pane.id });
     }
+    buddyHost.publish();
     return;
   }
   if (panelWin && !panelWin.isDestroyed()) {
@@ -1865,6 +1889,7 @@ async function pushToPanel() {
     panelWin.webContents.send('gridList', { grids: gridList(), activeId: config.activeGridId });
     pushRotationState();
     if (!config.introShown) panelWin.webContents.send('intro');   // one-time "double-click the knob" overlay
+    buddyHost.publish();
   }
 }
 
@@ -4665,6 +4690,7 @@ app.whenReady().then(async () => {
       getPages: pagesSnapshot, onGoto: gotoPageFromMenu,
       discordApp: discordAppHost,
       obsApp: obsService,
+      deskBuddy: { token: deskBuddyToken(), handle: createMcpHandler({ board: buddyBoard }).handle },
       // Voice-panel app registry: each entry gets the full /<appId>/* route surface (see
       // sysserver.js). voiceToken gates the claude approval hook's /approval-request long-poll.
       voiceApps: {
@@ -5129,6 +5155,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.on('openExternal', (e, url) => { if (!isFromPanel(e) && !isFrom(e, configWin)) return; openExternalUrl(url); });
   ipcMain.on('ringState', (e, state) => { if (!isFromPanel(e)) return; setRingState(state); });
+  ipcMain.on('buddyDecide', (e, message) => { buddyHost.decide(e, message); });   // checks the sender itself
   ipcMain.handle('getConfig', (e) => isFrom(e, configWin) ? configForRenderer(config) : null);
   ipcMain.handle('getMacSpeechStatus', (e) => isFrom(e, configWin) ? macSpeech.status() : null);
   // The Linux built-in engine: what is installed, what could be, and what it is doing. `catalog` is

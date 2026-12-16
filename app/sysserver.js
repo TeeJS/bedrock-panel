@@ -107,7 +107,8 @@ let onLucidCleanup = null, onLucidRewrite = null, onLucidReview = null, onLucidS
 const lucidSubscribers = new Set();   // open SSE responses for the LucidType page (pushed by main via lucidBroadcast)
 let diagnosticsHtml = FALLBACK;
 let obsviewHtml = FALLBACK;
-let musicHtml = FALLBACK, githubHtml = FALLBACK, meetingHtml = FALLBACK, keyshortcutsHtml = FALLBACK, recorderHtml = FALLBACK, slideHtml = FALLBACK, castHtml = FALLBACK, lucidtypeHtml = FALLBACK, lucidtypeDictateHtml = FALLBACK, pagesHtml = FALLBACK;
+let musicHtml = FALLBACK, githubHtml = FALLBACK, meetingHtml = FALLBACK, keyshortcutsHtml = FALLBACK, recorderHtml = FALLBACK, slideHtml = FALLBACK, castHtml = FALLBACK, lucidtypeHtml = FALLBACK, lucidtypeDictateHtml = FALLBACK, pagesHtml = FALLBACK, deskBuddyHtml = FALLBACK;
+let deskBuddy = null;                    // { token, handle(message, reply) } -- Codex's approval hook (MCP)
 // Claude Code voice app wiring (all optional, supplied via start(opts) -- see main.js).
 // Voice-panel app registry: appId (also the URL path prefix) -> { handlers, voiceToken, htmlFile,
 // htmlContent }. `handlers` is a voicepanel-host.js handlers object; every voice app shares the
@@ -755,6 +756,7 @@ async function handler(req, res) {
   const isAllowedPost = (req.method === 'POST' && voiceApp && (VOICE_POST_SUFFIXES.has(voicePath) || voicePath === '/approval-request'))
     || (req.method === 'POST' && url === '/api/discord/action')
     || (req.method === 'POST' && url === '/api/obs/action')
+    || (req.method === 'POST' && url === '/desk-buddy/mcp')   // Codex's approval hook (token gated below)
     || (req.method === 'POST' && url.indexOf('/api/github/') === 0)
     || (req.method === 'POST' && url.indexOf('/app-api/') === 0)   // drop-in app APIs: POST carries a body (e.g. captured audio) the query string can't
     || (req.method === 'POST' && url === '/app-host/pick-folder')  // host-mediated folder picker (POST so paths never appear in URLs)
@@ -773,6 +775,23 @@ async function handler(req, res) {
   if (url === '/github') return html(res, githubHtml);
   if (url === '/keyshortcuts') return html(res, keyshortcutsHtml);
   if (url === '/pages') return html(res, pagesHtml);
+  if (url === '/desk-buddy') return html(res, deskBuddyHtml);
+  // Codex's approval hook, not a browser: anything carrying browser headers is refused, and the
+  // per-install token is required. A tap on the panel is the only thing that can answer it.
+  if (url === '/desk-buddy/mcp') {
+    if (!deskBuddy) { res.writeHead(404); res.end(); return; }
+    if (req.headers.origin || req.headers['sec-fetch-site'] || req.headers.authorization !== 'Bearer ' + deskBuddy.token) { res.writeHead(403); res.end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
+    let message; try { message = await readJsonBody(req, 64 * 1024); } catch (e) { res.writeHead(400); res.end(); return; }
+    let onClose = () => {};
+    res.on('close', () => { if (!res.writableEnded) onClose(); });
+    onClose = deskBuddy.handle(message, (status, body) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.writeHead(status, body ? headers('application/json; charset=utf-8') : {});
+      res.end(body ? JSON.stringify(body) : undefined);
+    });
+    return;
+  }
   if (url === '/discord') {
     let body = FALLBACK; try { body = fs.readFileSync(path.join(__dirname, 'discordview.html'), 'utf8'); } catch (e) {}
     return html(res, body);
@@ -1210,6 +1229,7 @@ function start(opts) {
     discordApp.start();
     discordApp.on('update', discordBroadcast);
   }
+  deskBuddy = opts.deskBuddy || null;
   obsApp = opts.obsApp || null;   // main owns the connection lifecycle (start/stop by enabled); we just observe + dispatch
   if (obsApp) { obsApp.removeListener('update', obsBroadcast); obsApp.on('update', obsBroadcast); }
   voiceApps = {};
@@ -1264,6 +1284,7 @@ function start(opts) {
     githubHtml = readView('github.html', githubHtml);
     keyshortcutsHtml = readView('keyshortcutsview.html', keyshortcutsHtml);
     pagesHtml = readView('pagesview.html', pagesHtml);
+    deskBuddyHtml = readView('deskbuddyview.html', deskBuddyHtml);
     Object.values(voiceApps).forEach(v => {
       if (v.htmlFile) { try { v.htmlContent = fs.readFileSync(path.join(__dirname, v.htmlFile), 'utf8'); } catch (e) {} }
     });
