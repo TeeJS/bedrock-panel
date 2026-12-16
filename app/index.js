@@ -554,27 +554,39 @@
   panelApi.onNotice(flashNotice);
 
   // ---- Desk Buddy approval ticket ----
-  // A tap counts only if the finger went down and came up on the same ticket, so a request that
-  // arrives under a falling finger can't be answered by it.
+  // A tap counts only if the finger went down and came up on the same button of the same ticket, so a
+  // request that arrives under a falling finger can't be answered by it.
   const ticket = document.getElementById('ticket');
+  const part = cls => ticket.querySelector(cls);
   let ticketId = null, ticketPressed = null;
+  // "Allow" needs the whole folder and action on screen; wide characters can clip what fits by count.
+  const ticketClipped = () => ['.tk-folder', '.tk-detail'].some(cls => {
+    const el = part(cls);
+    return el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
+  });
   panelApi.onBuddyTickets(list => {
     const t = list && list[0];
-    ticketId = t ? t.id : null;
+    const id = t ? t.id : null;
+    if (id !== ticketId) ticketPressed = null;
+    ticketId = id;
     ticket.classList.toggle('show', !!t);
     if (!t) return;
-    const text = (cls, value) => { ticket.querySelector(cls).textContent = value; };
+    const text = (cls, value) => { part(cls).textContent = value; };
     text('.tk-title', t.agent + ' \u00b7 ' + t.project);
     text('.tk-more', list.length > 1 ? (list.length - 1) + ' more waiting' : '');
     text('.tk-folder', t.tool + ' in ' + t.folder);
     text('.tk-detail', t.detail);
-    text('.tk-reason', t.reason);
-    ticket.querySelector('[data-choice="allow"]').hidden = !t.canAllow;
+    const clipped = t.canAllow && ticketClipped();
+    text('.tk-reason', clipped ? 'Does not all fit on the panel. Check it on the computer.' : t.reason);
+    part('[data-choice="allow"]').hidden = !t.canAllow || clipped;
   });
   ticket.querySelectorAll('button').forEach(button => {
-    button.addEventListener('pointerdown', () => { ticketPressed = ticketId; });
+    button.addEventListener('pointerdown', () => { ticketPressed = { id: ticketId, button }; });
+    button.addEventListener('pointercancel', () => { ticketPressed = null; });
     button.addEventListener('click', () => {
-      const id = ticketPressed; ticketPressed = null;
-      if (id && id === ticketId) panelApi.buddyDecide(id, button.dataset.choice);
+      const pressed = ticketPressed; ticketPressed = null;
+      if (!pressed || pressed.button !== button || !pressed.id || pressed.id !== ticketId) return;
+      if (button.dataset.choice === 'allow' && ticketClipped()) return;
+      panelApi.buddyDecide(pressed.id, button.dataset.choice);
     });
   });

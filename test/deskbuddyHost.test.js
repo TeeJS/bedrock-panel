@@ -50,3 +50,12 @@ test('after the page changes, the old view is cleared and can no longer answer',
   assert.strictEqual(t.tap(t.buddy), false);
   assert.strictEqual(t.board.list().length, 1, 'the request still waits');
 });
+
+test('only the ticket on screen can be answered', () => {
+  const t = setup();
+  const hidden = t.board.open('claude', {
+    hook_event_name: 'PermissionRequest', session_id: 's2', cwd: 'D:\\p', tool_name: 'Bash', tool_input: { command: 'ls' },
+  }, () => {});
+  assert.strictEqual(t.tap(t.buddy, { id: hidden }), false);
+  assert.strictEqual(t.board.list().length, 2);
+});

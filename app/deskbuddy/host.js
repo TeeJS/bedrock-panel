@@ -28,6 +28,8 @@ function createTicketHost({ getBuddyContents }) {
     if (!board || !sender || !message || typeof message.id !== 'string' || !CHOICES.has(message.choice)) return false;
     if (!event.senderFrame || event.senderFrame !== sender.mainFrame) return false;
     if (!targets().includes(sender)) return false;
+    const onScreen = board.list()[0];   // the panel only ever draws the oldest ticket
+    if (!onScreen || onScreen.id !== message.id) return false;
     return board.decide(message.id, message.choice);
   }
 

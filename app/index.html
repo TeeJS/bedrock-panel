@@ -112,8 +112,9 @@
     flex-direction: column; justify-content: space-between; }
   #ticket.show { display: flex; }
   #ticket .tk-head { font-size: 38px; font-weight: 700; display: flex; justify-content: space-between; gap: 20px; }
+  #ticket .tk-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #ticket .tk-head span:last-child { font-size: 26px; font-weight: 400; align-self: center; white-space: nowrap; }
-  #ticket .tk-folder { font-size: 24px; color: #6b4a30; white-space: nowrap; overflow: hidden; }
+  #ticket .tk-folder { font-size: 24px; color: #6b4a30; white-space: pre; overflow: hidden; }
   /* 44 monospace characters by 3 lines, matching LINE_CHARS in deskbuddy/approvals.js */
   #ticket .tk-detail { font: 34px/44px Consolas, Menlo, monospace; width: 45ch; height: 132px; overflow: hidden; white-space: pre-wrap;
     word-break: break-all; background: #2b1b12; color: #ffe4b0; border-radius: 12px; padding: 10px 18px; box-sizing: content-box; }
