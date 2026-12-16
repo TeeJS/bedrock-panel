@@ -3838,6 +3838,7 @@ function enterMonitorMode() {
   try { if (process.platform !== 'darwin') panelWin.setFullScreen(false); } catch (e) {}   // macOS: a plain window, nothing to leave
   panelWin.hide();
   syncPollers(null);                                                // nothing on the panel is visible -> idle the page pollers
+  publishBuddy();                                                   // and hand waiting approval requests back to the computer
   try { dev.screenOn(); } catch (e) {}                              // keep the backlight on as the desktop takes over
   mediaKeys.warmUpPointer();                                        // Linux: make the virtual pointer now, so the first touch is not lost to device settle time
   refreshTray();
