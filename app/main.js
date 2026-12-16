@@ -1754,23 +1754,16 @@ function deskBuddyToken() {
   catch (e) { console.log('[desk-buddy] token not saved:', e.message); }
   return buddyTokenValue;
 }
-// Keep Codex's settings in step with the Desk Buddy page option. The marker file records that THIS
-// copy of the panel set Codex up, so another copy (a test run) never removes it.
+// Keep Codex's settings in step with the Desk Buddy page option.
 function syncDeskBuddyCodex(running) {
   const wanted = codexApprovalsOn();
   if (!wanted || !running) buddyBoard.cancelAll();
   if (!serverPort) return;
-  const marker = path.join(USER_DIR, 'desk-buddy-codex');
-  const installed = fs.existsSync(marker);
-  if (!wanted && !installed) return;
-  const result = syncCodex({ wanted, running, port: serverPort, token: wanted ? deskBuddyToken() : '' });
-  if (!result.ok) { notifyUser('Desk Buddy could not set up Codex', result.error); return; }
-  try {
-    if (wanted && !installed) {
-      fs.writeFileSync(marker, '');
-      notifyUser('Desk Buddy is connected to Codex', 'Close and reopen Codex, then trust the Bedrock Panel hook (Settings > Hooks).');
-    } else if (!wanted) fs.unlinkSync(marker);
-  } catch (e) { console.log('[desk-buddy] marker:', e.message); }
+  const recordFile = path.join(USER_DIR, 'desk-buddy-codex.json');
+  if (!wanted && !fs.existsSync(recordFile)) return;
+  const result = syncCodex({ wanted, running, port: serverPort, token: deskBuddyToken(), recordFile });
+  if (!result.ok) notifyUser('Desk Buddy could not set up Codex', result.error);
+  else if (result.installed) notifyUser('Desk Buddy is connected to Codex', 'Close and reopen Codex, then trust the Bedrock Panel hook (Settings > Hooks).');
 }
 // Tell the local server which served page(s) are on screen so it runs only those pages' pollers
 // (Music now-playing) and idles the rest — no background polling while hidden.

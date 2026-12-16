@@ -2,8 +2,10 @@
 // MAIN PROCESS. Connects Codex to the Desk Buddy by editing two files in the Codex home folder:
 //   config.toml  the panel's local MCP server (present only while the panel runs)
 //   hooks.json   a PermissionRequest hook that asks that server (stays, so Codex's trust stays)
-// Every change is backed up first, only our own entries are touched, and a file we can't read
-// safely is left alone.
+// Every change is backed up first and a file we can't edit safely is left alone. Only entries this
+// install wrote are ever changed: a record file keeps a fingerprint of its token and its hook, so a
+// second copy of the panel, or an entry someone else made under the same name, is never touched.
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -25,23 +27,46 @@ const hookGroup = () => ({
   }],
 });
 
-// config.toml without our server's tables. Works by table header, so it still finds them after
-// Codex has rewritten the file.
-function withoutServer(toml) {
-  const ours = new RegExp('^\\s*\\[\\s*mcp_servers\\s*\\.\\s*"?' + SERVER + '"?\\s*(\\.[^\\]]*)?\\]');
-  let skipping = false;
-  const kept = [];
-  for (const line of toml.split(/\r?\n/)) {
-    if (/^\s*\[/.test(line)) skipping = ours.test(line);
-    if (!skipping && line !== COMMENT) kept.push(line);
+const HEADER = new RegExp('^\\s*\\[\\s*mcp_servers\\s*\\.\\s*"?' + SERVER + '"?\\s*(\\.[^\\]]*)?\\]');
+const BACKUPS_KEPT = 3;
+const fingerprint = s => crypto.createHash('sha256').update(String(s)).digest('hex');
+
+// Split config.toml into our server's tables and everything else, byte for byte. Works by table
+// header, so it still finds them after Codex has rewritten the file. Blank and comment lines that
+// trail our tables belong to whatever comes next.
+function splitServer(toml) {
+  const kept = [], ours = [];
+  let inside = false, trailing = [];
+  for (const line of toml.split(/(?<=\n)/)) {
+    if (/^\s*\[/.test(line)) {
+      const mine = HEADER.test(line);
+      if (inside) (mine ? ours : kept).push(...trailing);
+      trailing = [];
+      inside = mine;
+      if (mine) {
+        if (kept.length && kept[kept.length - 1].trim() === COMMENT) kept.pop();
+        ours.push(line);
+        continue;
+      }
+    }
+    if (!inside) kept.push(line);
+    else if (/^\s*(#.*)?\r?\n?$/.test(line)) trailing.push(line);
+    else { ours.push(...trailing, line); trailing = []; }
   }
-  return kept.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s*$/, '');
+  return { rest: kept.join(''), ours: ours.join('') };
+}
+
+function withoutServer(toml) {
+  const { rest, ours } = splitServer(toml);
+  if (!ours) return toml;
+  return toml.trimEnd().endsWith(ours.trimEnd()) ? rest.replace(/(\r?\n)\r?\n$/, '$1') : rest;   // our spacer line, if we were last
 }
 
 function withServer(toml, port, token) {
   if (/^\s*mcp_servers\s*=/m.test(toml)) throw new Error('config.toml lists its MCP servers in a form the panel cannot add to safely.');
   const base = withoutServer(toml);
-  return (base ? base + '\n\n' : '') + [
+  const eol = /\r\n/.test(toml) ? '\r\n' : '\n';
+  const block = [
     COMMENT,
     '[mcp_servers.' + SERVER + ']',
     'url = "http://127.0.0.1:' + port + '/desk-buddy/mcp"',
@@ -49,24 +74,33 @@ function withServer(toml, port, token) {
     '',
     '[mcp_servers.' + SERVER + '.http_headers]',
     'Authorization = "Bearer ' + token + '"',
-  ].join('\n') + '\n';
+    '',
+  ].join(eol);
+  if (!base) return block;
+  return base + (base.endsWith('\n') ? '' : eol) + eol + block;
 }
 
+const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 // hooks.json text -> new text, with our hook present or absent. null = leave the file as it is.
-function editHooks(text, wanted) {
+// recorded: the handler this install wrote last time (it may be from an older version).
+function editHooks(text, wanted, recorded) {
   let data = {};
   if (text && text.trim()) {
     try { data = JSON.parse(text); } catch (e) { throw new Error('hooks.json is not valid JSON, so the panel left it alone.'); }
   }
-  const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
   if (!isObject(data) || (data.hooks !== undefined && !isObject(data.hooks))) throw new Error('hooks.json has an unexpected shape, so the panel left it alone.');
   const groups = (data.hooks && data.hooks.PermissionRequest) || [];
   if (!Array.isArray(groups)) throw new Error('hooks.json has an unexpected shape, so the panel left it alone.');
 
-  const isOurs = h => !!h && h.type === 'mcp_tool' && h.server === SERVER;
+  const current = hookGroup().hooks[0];
+  const named = h => !!h && h.type === 'mcp_tool' && h.server === SERVER;
+  const isOurs = h => named(h) && (sameJson(h, current) || sameJson(h, recorded));
+  const handlers = groups.reduce((all, g) => all.concat((g && Array.isArray(g.hooks)) ? g.hooks : []), []);
+  if (wanted && handlers.some(h => named(h) && !isOurs(h))) throw new Error('hooks.json already has a different "' + SERVER + '" hook, so the panel left it alone.');
   const mine = groups.filter(g => g && Array.isArray(g.hooks) && g.hooks.some(isOurs));
-  const current = mine.length === 1 && JSON.stringify(mine[0]) === JSON.stringify(hookGroup());
-  if (wanted ? current : !mine.length) return null;
+  if (wanted ? (mine.length === 1 && sameJson(mine[0], hookGroup())) : !mine.length) return null;
 
   const others = groups
     .map(g => (g && Array.isArray(g.hooks) && g.hooks.some(isOurs)) ? Object.assign({}, g, { hooks: g.hooks.filter(h => !isOurs(h)) }) : g)
@@ -79,31 +113,85 @@ function editHooks(text, wanted) {
 
 const read = file => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 
-function write(file, before, after) {
-  if (before !== null) fs.copyFileSync(file, file + '.bak-' + new Date().toISOString().replace(/[:.]/g, '-'));
-  const temp = file + '.bedrock-tmp';
-  fs.writeFileSync(temp, after, 'utf8');
-  fs.renameSync(temp, file);
+// One untouched copy of the file as it was before us, plus the last few versions. These can hold
+// secrets, so they are readable by this user only.
+function backUp(file) {
+  const original = file + '.bedrock-original';
+  if (!fs.existsSync(original)) fs.copyFileSync(file, original);
+  const copy = file + '.bedrock-bak-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomBytes(3).toString('hex');
+  fs.copyFileSync(file, copy);
+  fs.chmodSync(original, 0o600);
+  fs.chmodSync(copy, 0o600);
+  const prefix = path.basename(file) + '.bedrock-bak-';
+  const old = fs.readdirSync(path.dirname(file)).filter(n => n.startsWith(prefix)).sort().slice(0, -BACKUPS_KEPT);
+  for (const name of old) fs.unlinkSync(path.join(path.dirname(file), name));
+}
+
+// Replace a file only if it still holds `before`, keeping its permissions.
+function replace(file, before, after) {
+  const temp = file + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+  const mode = before === null ? 0o600 : fs.statSync(file).mode & 0o777;
+  try {
+    fs.writeFileSync(temp, after, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.chmodSync(temp, mode);
+    if (read(file) !== before) throw new Error(path.basename(file) + ' changed while the panel was editing it. Nothing was written to it.');
+    fs.renameSync(temp, file);
+  } finally { try { fs.unlinkSync(temp); } catch (e) { /* renamed */ } }
+}
+
+// Write every staged change, or none of them.
+function commit(changes) {
+  for (const c of changes) if (c.before !== null) backUp(c.file);
+  const done = [];
+  try {
+    for (const c of changes) { replace(c.file, c.before, c.after); done.push(c); }
+  } catch (e) {
+    for (const c of done.reverse()) {
+      try {
+        if (c.before === null) { if (read(c.file) === c.after) fs.unlinkSync(c.file); } else replace(c.file, c.after, c.before);
+      } catch (undo) { e.message += ' ' + path.basename(c.file) + ' could not be put back; see its .bedrock-bak copy.'; }
+    }
+    throw e;
+  }
 }
 
 // wanted: the Desk Buddy option is on. running: false when the panel is quitting, which removes the
 // server entry so nothing else can stand in for the panel, but keeps the trusted hook.
-// Returns { ok, changed, error }.
-function syncCodex({ wanted, running, port, token, dir }) {
+// recordFile: this install's record of what it wrote.
+// Returns { ok, changed, installed (first time), error }.
+function syncCodex({ wanted, running, port, token, recordFile, dir }) {
   const home = dir || codexHome(process.env);
   try {
+    let record = null;
+    try { record = JSON.parse(fs.readFileSync(recordFile, 'utf8')); } catch (e) {}
+    if (!wanted && !record) return { ok: true, changed: false };
     if (!fs.existsSync(home)) return wanted ? { ok: false, changed: false, error: 'Codex was not found on this computer (no ' + home + ' folder).' } : { ok: true, changed: false };
     const configFile = path.join(home, 'config.toml'), hooksFile = path.join(home, 'hooks.json');
     const config = read(configFile), hooks = read(hooksFile);
+
+    const present = splitServer(config || '').ours;
+    const bearer = /Bearer ([^"'\s]+)/.exec(present);
+    const mine = !present || (!!bearer && (bearer[1] === token || (!!record && record.token === fingerprint(bearer[1]))));
+    if (!mine) {
+      if (wanted && running !== false) throw new Error('config.toml already has a "' + SERVER + '" server this panel did not add (another copy of Bedrock Panel?), so it was left alone.');
+      if (!wanted) fs.unlinkSync(recordFile);
+      return { ok: true, changed: false };
+    }
+
     // Work out both results before writing either, so a refusal changes nothing.
-    const nextHooks = running === false ? null : editHooks(hooks || '', wanted);
-    let nextConfig = null;
-    if (wanted && running !== false) nextConfig = withServer(config || '', port, token);
-    else if (config !== null && config.includes(SERVER)) nextConfig = withoutServer(config) + '\n';
-    let changed = false;
-    if (nextConfig !== null && nextConfig !== (config || '').replace(/\r\n/g, '\n')) { write(configFile, config, nextConfig); changed = true; }
-    if (nextHooks !== null) { write(hooksFile, hooks, nextHooks); changed = true; }
-    return { ok: true, changed };
+    const adding = wanted && running !== false;
+    const nextHooks = running === false ? null : editHooks(hooks || '', wanted, record && record.hook);
+    const nextConfig = adding ? withServer(config || '', port, token) : withoutServer(config || '');
+    const changes = [];
+    if (nextConfig !== (config || '')) changes.push({ file: configFile, before: config, after: nextConfig });
+    if (nextHooks !== null) changes.push({ file: hooksFile, before: hooks, after: nextHooks });
+    if (adding) {
+      // Recorded before writing: a crash halfway must still leave entries we recognise as ours.
+      fs.writeFileSync(recordFile, JSON.stringify({ token: fingerprint(token), hook: hookGroup().hooks[0] }), { mode: 0o600 });
+    }
+    commit(changes);
+    if (!wanted && running !== false) fs.unlinkSync(recordFile);
+    return { ok: true, changed: changes.length > 0, installed: adding && !record };
   } catch (e) {
     return { ok: false, changed: false, error: String((e && e.message) || e) };
   }
