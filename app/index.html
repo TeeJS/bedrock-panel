@@ -65,7 +65,7 @@
      page is gone). 44px is right for a volume glyph, far too big for a sentence. */
   #vol.notice { font-size: 26px; max-width: 62%; line-height: 1.35; text-align: center; }
   /* dial selector */
-  #selector { position: absolute; inset: 0; background: var(--overlay); display: none;
+  #selector { position: absolute; inset: 0; z-index: 18; background: var(--overlay); display: none;
     flex-direction: column; align-items: center; justify-content: center; color: var(--txt); }
   #selector.open { display: flex; }
   .seltitle { font-size: 30px; color: var(--accent); letter-spacing: 2px; margin-bottom: 8px; }
@@ -107,7 +107,7 @@
   html.paneslot #swpages { display: none !important; }   /* a pane slot shows a fixed page — no selector */
   html.swmode .selitem { cursor: pointer; }
   /* Desk Buddy approval ticket: drawn by the panel itself, above the page's webview */
-  #ticket { position: absolute; top: 24px; right: 28px; width: 1000px; height: 432px; z-index: 30; display: none;
+  #ticket { position: absolute; top: 24px; right: 28px; width: 1000px; height: 432px; z-index: 15; display: none;
     box-sizing: border-box; padding: 18px 36px; border-radius: 22px; border: 6px solid #c99a55; background: #f6ead0; color: #2b1b12;
     flex-direction: column; justify-content: space-between; }
   #ticket.show { display: flex; }

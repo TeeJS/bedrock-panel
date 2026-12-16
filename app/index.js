@@ -287,6 +287,7 @@
     });
   }
   panelApi.onTouch(pts => {
+    if (ticketTouch(pts)) return;   // a touch that starts on the approval ticket belongs to the ticket
     if (introOpen) { if (pts.some(p => p.action === 1)) dismissIntro(); return; }   // any tap dismisses the intro
     if (selOpen) return; // ignore touch while picking a page
     const p = pts.find(p => p.action === 1) || pts[0]; if (!p) return;
@@ -580,13 +581,45 @@
     text('.tk-reason', clipped ? 'Does not all fit on the panel. Check it on the computer.' : t.reason);
     part('[data-choice="allow"]').hidden = !t.canAllow || clipped;
   });
+  // The same answer path for a finger on the panel and a mouse on the computer.
+  function answerTicket(pressed, button) {
+    if (!pressed || pressed.button !== button || !pressed.id || pressed.id !== ticketId) return;
+    if (button.hidden || (button.dataset.choice === 'allow' && ticketClipped())) return;
+    panelApi.buddyDecide(pressed.id, button.dataset.choice);
+  }
+  // The panel's own touch screen arrives as raw points, not DOM events, so the ticket is hit-tested
+  // here. What a finger is on is decided when it first lands: a ticket that appears under a resting
+  // finger is not pressed.
+  let fingerDown = false, fingerOnTicket = false, fingerPress = null, fingerAt = null, fingerIdle = null;
+  const inside = (p, x, y, el) => p.x >= x && p.x < x + el.offsetWidth && p.y >= y && p.y < y + el.offsetHeight;
+  const buttonAt = p => Array.from(ticket.querySelectorAll('button')).find(b =>
+    !b.hidden && inside(p, ticket.offsetLeft + ticket.clientLeft + b.offsetLeft, ticket.offsetTop + ticket.clientTop + b.offsetTop, b));
+  function liftFinger() {
+    clearTimeout(fingerIdle);
+    if (!fingerDown) return;
+    fingerDown = false;
+    const pressed = fingerPress; fingerPress = null;
+    if (pressed && fingerAt && buttonAt(fingerAt) === pressed.button) answerTicket(pressed, pressed.button);
+  }
+  function ticketTouch(pts) {
+    const p = pts.find(q => q.action === 1);
+    if (!p) { const owned = fingerOnTicket; liftFinger(); return owned; }
+    fingerAt = { x: p.x, y: 480 - p.y };
+    if (!fingerDown) {
+      fingerDown = true;
+      fingerOnTicket = !selOpen && !introOpen && ticket.classList.contains('show') && inside(fingerAt, ticket.offsetLeft, ticket.offsetTop, ticket);
+      const button = fingerOnTicket ? buttonAt(fingerAt) : null;
+      fingerPress = button ? { id: ticketId, button } : null;
+    }
+    clearTimeout(fingerIdle);
+    fingerIdle = setTimeout(liftFinger, 140);   // finger lifted without an explicit up frame
+    return fingerOnTicket;
+  }
   ticket.querySelectorAll('button').forEach(button => {
     button.addEventListener('pointerdown', () => { ticketPressed = { id: ticketId, button }; });
     button.addEventListener('pointercancel', () => { ticketPressed = null; });
     button.addEventListener('click', () => {
       const pressed = ticketPressed; ticketPressed = null;
-      if (!pressed || pressed.button !== button || !pressed.id || pressed.id !== ticketId) return;
-      if (button.dataset.choice === 'allow' && ticketClipped()) return;
-      panelApi.buddyDecide(pressed.id, button.dataset.choice);
+      answerTicket(pressed, button);
     });
   });
