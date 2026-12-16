@@ -608,6 +608,7 @@
     const stage = q => ({ x: q.x, y: 480 - q.y });
     if (!down.length) {
       const up = pts.find(q => q.action === 0), owned = fingerOnTicket;
+      if (pts.length > 1) fingerPress = null;
       if (up) liftFinger(stage(up));
       return owned;
     }

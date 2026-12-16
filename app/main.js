@@ -1726,10 +1726,11 @@ function gotoPane(id, persist) {
 }
 // The pages currently on screen: the pane's stacked pages in pane mode, else just the active page.
 function visibleGrids() { const ap = activePaneNow(); return ap ? ap.pages : [activeGrid()]; }
-// The panel views currently showing the Desk Buddy page.
+// The panel views showing a Desk Buddy page that has approvals switched on: the only ones that are
+// sent a request or may answer it.
 function buddyContents() {
   if (monitorMode) return [];
-  const isBuddy = g => !!(g && g.kind === 'app' && g.app === 'desk-buddy');
+  const isBuddy = g => !!(g && g.kind === 'app' && g.app === 'desk-buddy' && g.options && g.options.approveCodex === true);
   const ap = activePaneNow();
   if (ap && paneViews.length) return paneViews.filter((v, i) => v && !v.webContents.isDestroyed() && isBuddy(ap.pages[i])).map(v => v.webContents);
   return panelWin && !panelWin.isDestroyed() && isBuddy(activeGrid()) ? [panelWin.webContents] : [];
@@ -1746,13 +1747,20 @@ function deskBuddyToken() {
   if (buddyTokenValue) return buddyTokenValue;
   const file = path.join(USER_DIR, 'desk-buddy-token');
   try {
-    const t = secretStore.decryptValue(fs.readFileSync(file, 'utf8').trim());
+    const stored = fs.readFileSync(file, 'utf8').trim();
+    const t = stored.startsWith(secretStore.MARKER) || stored.startsWith(secretStore.MARKER2) ? secretStore.decryptValue(stored) : '';
     if (/^[0-9a-f]{48}$/.test(t)) return (buddyTokenValue = t);
   } catch (e) {}
   buddyTokenValue = require('crypto').randomBytes(24).toString('hex');
   try { fs.writeFileSync(file, secretStore.encryptValue(buddyTokenValue), { mode: 0o600 }); }
   catch (e) { console.log('[desk-buddy] token not saved:', e.message); }
   return buddyTokenValue;
+}
+// After the shown page changes. With no eligible page left on screen, waiting requests go back to
+// the computer.
+function publishBuddy() {
+  if (!buddyContents().length) buddyBoard.cancelAll();
+  buddyHost.publish();
 }
 // Keep Codex's settings in step with the Desk Buddy page option.
 function syncDeskBuddyCodex(running) {
@@ -1902,7 +1910,7 @@ async function pushToPanel() {
       v.webContents.send('grid', await resolveGridIcons(g));
       if (i === 0) v.webContents.send('gridList', { grids: paneList(), activeId: ap.pane.id });
     }
-    buddyHost.publish();
+    publishBuddy();
     return;
   }
   if (panelWin && !panelWin.isDestroyed()) {
@@ -1913,7 +1921,7 @@ async function pushToPanel() {
     panelWin.webContents.send('gridList', { grids: gridList(), activeId: config.activeGridId });
     pushRotationState();
     if (!config.introShown) panelWin.webContents.send('intro');   // one-time "double-click the knob" overlay
-    buddyHost.publish();
+    publishBuddy();
   }
 }
 
