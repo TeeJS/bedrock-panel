@@ -115,6 +115,7 @@ function createTicketBoard(options) {
     const action = describeAction(hook.tool_name, hook.tool_input);
     const ticket = {
       id,
+      source: agent,
       agent: AGENTS[agent],
       project: projectName(scrub(hook.cwd)),
       folder: folderLabel(hook.cwd),
@@ -155,15 +156,21 @@ function createTicketBoard(options) {
     return false;
   }
 
-  // The session ended: nothing from it can still be waiting.
-  function endSession(agent, sessionId) {
+  // A reply finished: nothing from it can still be waiting. turnId, when the agent gives one, keeps a
+  // late "finished" from an earlier turn off the current turn's requests.
+  function endSession(agent, sessionId, turnId) {
     if (!isText(sessionId)) return;
-    for (const [id, entry] of Array.from(pending)) if (entry.agent === agent && entry.sessionId === sessionId) settle(id, null);
+    for (const [id, entry] of Array.from(pending)) {
+      if (entry.agent === agent && entry.sessionId === sessionId && (!turnId || entry.turnId === turnId)) settle(id, null);
+    }
   }
+
+  // No page on screen accepts this agent any more.
+  function cancelAgent(agent) { for (const [id, entry] of Array.from(pending)) if (entry.agent === agent) settle(id, null); }
 
   function cancelAll() { for (const id of Array.from(pending.keys())) settle(id, null); }
 
-  return { open, decide, cancel: id => settle(id, null), resolvedElsewhere, endSession, cancelAll, list: publicList };
+  return { open, decide, cancel: id => settle(id, null), resolvedElsewhere, endSession, cancelAgent, cancelAll, list: publicList };
 }
 
 module.exports = { createTicketBoard, describeAction, decisionBody, projectName, MAX_DETAIL_CHARS, MAX_PENDING };

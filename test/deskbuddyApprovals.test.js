@@ -24,7 +24,7 @@ function board(extra) {
 test('a ticket shows the agent, project and exact command', () => {
   const t = board();
   t.open('codex');
-  assert.deepStrictEqual(t.b.list(), [{ id: 't1', agent: 'Codex', project: 'open-quake', folder: 'D:\\Github\\open-quake', tool: 'Bash', detail: 'npm test', canAllow: true, reason: '' }]);
+  assert.deepStrictEqual(t.b.list(), [{ id: 't1', source: 'codex', agent: 'Codex', project: 'open-quake', folder: 'D:\\Github\\open-quake', tool: 'Bash', detail: 'npm test', canAllow: true, reason: '' }]);
 });
 
 test('a tap answers once; a second tap does nothing', () => {

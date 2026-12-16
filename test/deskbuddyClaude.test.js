@@ -40,7 +40,9 @@ test('running the command or finishing the reply clears the ticket, undecided', 
   handle(hook(), b => got.push(b));
   handle(hook({ hook_event_name: 'PostToolUse', tool_response: 'x' }), () => {});
   handle(hook({ tool_input: { command: 'other' } }), b => got.push(b));
-  handle({ hook_event_name: 'Stop', session_id: 's' }, () => {});
+  handle({ hook_event_name: 'Stop', session_id: 's', prompt_id: 'earlier' }, () => {});
+  assert.strictEqual(board.list().length, 1, 'an earlier turn finishing changes nothing');
+  handle({ hook_event_name: 'Stop', session_id: 's', prompt_id: 'p' }, () => {});
   assert.deepStrictEqual(got, [null, null]);
   assert.strictEqual(board.list().length, 0);
 });

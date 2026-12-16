@@ -411,7 +411,11 @@ let haRefreshInFlight = null;            // Promise — coalesces concurrent ref
 let touchDown = false, touchIdle = null; // monitor-mode touch -> OS mouse button state
 let sysserver = null;                    // SystemView/Music local server (lazy-required in whenReady)
 // Desk Buddy: approval requests wait here; only a panel view showing the page sees or answers them.
-const buddyHost = createTicketHost({ getBuddyContents: buddyContents });
+const BUDDY_OPTION = { codex: 'approveCodex', claude: 'approveClaude' };   // each agent's page switch
+const buddyHost = createTicketHost({
+  getBuddyContents: () => buddyContents(),
+  accepts: (wc, agent) => buddyContents(BUDDY_OPTION[agent]).includes(wc),
+});
 const buddyBoard = createTicketBoard({ onChange: () => buddyHost.publish() });
 buddyHost.setBoard(buddyBoard);
 let serverPort = 0;                      // the local server's ephemeral port (for music-page routing)
@@ -1730,9 +1734,8 @@ function gotoPane(id, persist) {
 function visibleGrids() { const ap = activePaneNow(); return ap ? ap.pages : [activeGrid()]; }
 // The panel views showing a Desk Buddy page that has approvals switched on: the only ones that are
 // sent a request or may answer it. option: just the pages that accept that agent.
-const BUDDY_OPTIONS = ['approveCodex', 'approveClaude'];
 const isBuddyPage = (g, option) => !!(g && g.kind === 'app' && g.app === 'desk-buddy' && g.options &&
-  (option ? [option] : BUDDY_OPTIONS).some(o => g.options[o] === true));
+  (option ? [option] : Object.values(BUDDY_OPTION)).some(o => g.options[o] === true));
 function buddyContents(option) {
   if (monitorMode) return [];
   const isBuddy = g => isBuddyPage(g, option);
@@ -1759,10 +1762,10 @@ function deskBuddyToken() {
   catch (e) { console.log('[desk-buddy] token not saved:', e.message); }
   return buddyTokenValue;
 }
-// After the shown page changes. With no eligible page left on screen, waiting requests go back to
-// the computer.
+// After the shown page changes. An agent with no eligible page left on screen gets its waiting
+// requests back on the computer.
 function publishBuddy() {
-  if (!buddyContents().length) buddyBoard.cancelAll();
+  for (const [agent, option] of Object.entries(BUDDY_OPTION)) if (!buddyContents(option).length) buddyBoard.cancelAgent(agent);
   buddyHost.publish();
 }
 // Keep the agents' settings in step with the Desk Buddy page options.
@@ -1773,6 +1776,7 @@ function syncDeskBuddy(running) {
 }
 function syncDeskBuddyClaude(running) {
   const wanted = approvalsOn('approveClaude');
+  if (!wanted) buddyBoard.cancelAgent('claude');
   if (!serverPort) return;
   const recordFile = path.join(USER_DIR, 'desk-buddy-claude.json');
   if (!wanted && !fs.existsSync(recordFile)) return;
@@ -1782,7 +1786,7 @@ function syncDeskBuddyClaude(running) {
 }
 function syncDeskBuddyCodex(running) {
   const wanted = approvalsOn('approveCodex');
-  if (!wanted && !approvalsOn('approveClaude')) buddyBoard.cancelAll();
+  if (!wanted) buddyBoard.cancelAgent('codex');
   if (!serverPort) return;
   const recordFile = path.join(USER_DIR, 'desk-buddy-codex.json');
   if (!wanted && !fs.existsSync(recordFile)) return;

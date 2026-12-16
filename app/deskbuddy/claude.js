@@ -16,7 +16,7 @@ function createClaudeHandler({ board, available = () => true }) {
     if (event !== 'PermissionRequest') {
       // The request was answered on the computer (the command ran), or the reply finished.
       if (event === 'PostToolUse') board.resolvedElsewhere('claude', hook);
-      else if (event === 'Stop') board.endSession('claude', hook.session_id);
+      else if (event === 'Stop') board.endSession('claude', hook.session_id, hook.prompt_id);
       reply(null);
       return none;
     }

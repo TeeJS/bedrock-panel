@@ -5,21 +5,23 @@
 const CHOICES = new Set(['allow', 'deny', 'computer']);
 
 // getBuddyContents() -> the webContents of each panel view whose current page is the Desk Buddy.
+// accepts(webContents, agent) -> whether that view's page has approvals on for that agent.
 // board may be set after construction (the board's onChange calls publish()).
-function createTicketHost({ getBuddyContents }) {
+function createTicketHost({ getBuddyContents, accepts = () => true }) {
   let board = null;
   const shownTo = new Set();
 
   function targets() { return (getBuddyContents() || []).filter(wc => wc && !wc.isDestroyed()); }
 
+  const listFor = wc => board.list().filter(t => accepts(wc, t.source));
+
   // Call whenever the tickets or the shown page change.
   function publish() {
-    const list = board ? board.list() : [];
     const now = new Set(targets());
     // A view that stopped showing the buddy must not keep a tappable ticket on screen.
     for (const wc of shownTo) if (!now.has(wc) && !wc.isDestroyed()) wc.send('buddyTickets', []);
     shownTo.clear();
-    for (const wc of now) { wc.send('buddyTickets', list); shownTo.add(wc); }
+    for (const wc of now) { wc.send('buddyTickets', board ? listFor(wc) : []); shownTo.add(wc); }
   }
 
   // The IPC handler for a tap. Re-checks the sender against the pages on screen right now.
@@ -28,7 +30,7 @@ function createTicketHost({ getBuddyContents }) {
     if (!board || !sender || !message || typeof message.id !== 'string' || !CHOICES.has(message.choice)) return false;
     if (!event.senderFrame || event.senderFrame !== sender.mainFrame) return false;
     if (!targets().includes(sender)) return false;
-    const onScreen = board.list()[0];   // the panel only ever draws the oldest ticket
+    const onScreen = listFor(sender)[0];   // the panel only ever draws the oldest ticket it was sent
     if (!onScreen || onScreen.id !== message.id) return false;
     return board.decide(message.id, message.choice);
   }

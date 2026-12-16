@@ -59,3 +59,21 @@ test('only the ticket on screen can be answered', () => {
   assert.strictEqual(t.tap(t.buddy, { id: hidden }), false);
   assert.strictEqual(t.board.list().length, 2);
 });
+
+test('each page sees and answers only the agents it has switched on', () => {
+  const view = () => { const wc = { sent: [], isDestroyed: () => false, send: (c, l) => wc.sent.push(l), mainFrame: {} }; return wc; };
+  const claudeView = view(), codexView = view();
+  const host = createTicketHost({ getBuddyContents: () => [claudeView, codexView], accepts: (wc, agent) => (wc === claudeView) === (agent === 'claude') });
+  const board = createTicketBoard({ onChange: () => host.publish() });
+  host.setBoard(board);
+  const hook = { hook_event_name: 'PermissionRequest', session_id: 's', cwd: 'D:\\p', tool_name: 'Bash', tool_input: { command: 'x' } };
+  const claude = board.open('claude', hook, () => {});
+  const codex = board.open('codex', hook, () => {});
+  assert.deepStrictEqual(claudeView.sent.at(-1).map(t => t.id), [claude]);
+  assert.deepStrictEqual(codexView.sent.at(-1).map(t => t.id), [codex]);
+  const tap = (wc, id) => host.decide({ sender: wc, senderFrame: wc.mainFrame }, { id, choice: 'allow' });
+  assert.strictEqual(tap(codexView, claude), false);
+  assert.strictEqual(tap(codexView, codex), true);
+  board.cancelAgent('claude');
+  assert.deepStrictEqual(board.list(), []);
+});
