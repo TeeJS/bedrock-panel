@@ -17,7 +17,9 @@ const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, me
 
 const MAX_SESSIONS = 32;
 
-function createMcpHandler({ board }) {
+// available(): false while no panel view is showing the Desk Buddy, so Codex asks at once instead of
+// waiting on a ticket nobody can see.
+function createMcpHandler({ board, available = () => true }) {
   // Request ids are only unique within one client's session, so waiting calls are kept per session.
   const sessions = new Map();   // Mcp-Session-Id -> Map(JSON-RPC request id -> ticket id)
 
@@ -32,6 +34,11 @@ function createMcpHandler({ board }) {
     }
     const { id, method } = message;
     const params = message.params || {};
+    const isRequest = id !== undefined && id !== null;
+    if (isRequest && method !== 'initialize' && !waiting) {
+      reply(sessionId ? 404 : 400, rpcError(id, -32600, sessionId ? 'Session expired' : 'Missing Mcp-Session-Id'));
+      return none;
+    }
     if (id === undefined || id === null) {   // a notification
       if (method === 'notifications/cancelled' && waiting && waiting.has(params.requestId)) board.cancel(waiting.get(params.requestId));
       reply(202, null);
@@ -39,8 +46,12 @@ function createMcpHandler({ board }) {
     }
     if (method === 'initialize') {
       const session = crypto.randomBytes(16).toString('hex');
+      // Make room by dropping the oldest idle sessions; one with a waiting call is never dropped.
+      for (const [key, calls] of sessions) {
+        if (sessions.size < MAX_SESSIONS) break;
+        if (!calls.size) sessions.delete(key);
+      }
       sessions.set(session, new Map());
-      while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
       const protocolVersion = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
       reply(200, rpc(id, { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'bedrock-desk-buddy', version: '1' } }), { 'Mcp-Session-Id': session });
     } else if (method === 'ping') {
@@ -48,14 +59,15 @@ function createMcpHandler({ board }) {
     } else if (method === 'tools/list') {
       reply(200, rpc(id, { tools: [TOOL] }));
     } else if (method === 'tools/call' && params.name === TOOL.name) {
-      if (waiting && waiting.has(id)) { reply(200, rpcError(id, -32600, 'That request id is already waiting')); return none; }
+      if (waiting.has(id)) { reply(200, rpcError(id, -32600, 'That request id is already waiting')); return none; }
       let ticket = null, gone = false;
       const answer = body => {
-        if (waiting && waiting.get(id) === ticket) waiting.delete(id);
+        if (waiting.get(id) === ticket) waiting.delete(id);
         if (!gone) reply(200, rpc(id, { content: [{ type: 'text', text: body ? JSON.stringify(body) : '{}' }] }));
       };
+      if (!available()) { answer(null); return none; }
       ticket = board.open('codex', params.arguments, answer);
-      if (ticket && waiting) waiting.set(id, ticket);
+      if (ticket) waiting.set(id, ticket);
       return () => { gone = true; if (ticket) board.cancel(ticket); };
     } else {
       reply(200, rpcError(id, -32601, 'Method not found'));

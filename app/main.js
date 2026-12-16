@@ -1734,23 +1734,36 @@ function buddyContents() {
   if (ap && paneViews.length) return paneViews.filter((v, i) => v && !v.webContents.isDestroyed() && isBuddy(ap.pages[i])).map(v => v.webContents);
   return panelWin && !panelWin.isDestroyed() && isBuddy(activeGrid()) ? [panelWin.webContents] : [];
 }
-// The secret Codex sends with approval requests. Kept across restarts so its setup stays valid.
+// True only while some Desk Buddy page has approvals switched on.
+function codexApprovalsOn() {
+  return (config.grids || []).some(g => g.kind === 'app' && g.app === 'desk-buddy' && g.options && g.options.approveCodex === true);
+}
+// The secret Codex sends with approval requests. Made only once approvals are on, and kept in the
+// app's protected storage so an open Codex window stays connected across restarts. Where that storage
+// is unavailable it lives in memory only.
+let buddyTokenValue = null;
 function deskBuddyToken() {
+  if (buddyTokenValue) return buddyTokenValue;
   const file = path.join(USER_DIR, 'desk-buddy-token');
-  try { const t = fs.readFileSync(file, 'utf8').trim(); if (/^[0-9a-f]{48}$/.test(t)) return t; } catch (e) {}
-  const t = require('crypto').randomBytes(24).toString('hex');
-  try { fs.writeFileSync(file, t, { mode: 0o600 }); } catch (e) {}
-  return t;
+  try {
+    const t = secretStore.decryptValue(fs.readFileSync(file, 'utf8').trim());
+    if (/^[0-9a-f]{48}$/.test(t)) return (buddyTokenValue = t);
+  } catch (e) {}
+  buddyTokenValue = require('crypto').randomBytes(24).toString('hex');
+  try { fs.writeFileSync(file, secretStore.encryptValue(buddyTokenValue), { mode: 0o600 }); }
+  catch (e) { console.log('[desk-buddy] token not saved:', e.message); }
+  return buddyTokenValue;
 }
 // Keep Codex's settings in step with the Desk Buddy page option. The marker file records that THIS
 // copy of the panel set Codex up, so another copy (a test run) never removes it.
 function syncDeskBuddyCodex(running) {
+  const wanted = codexApprovalsOn();
+  if (!wanted || !running) buddyBoard.cancelAll();
   if (!serverPort) return;
   const marker = path.join(USER_DIR, 'desk-buddy-codex');
-  const wanted = (config.grids || []).some(g => g.kind === 'app' && g.app === 'desk-buddy' && g.options && g.options.approveCodex === true);
   const installed = fs.existsSync(marker);
   if (!wanted && !installed) return;
-  const result = syncCodex({ wanted, running, port: serverPort, token: deskBuddyToken() });
+  const result = syncCodex({ wanted, running, port: serverPort, token: wanted ? deskBuddyToken() : '' });
   if (!result.ok) { notifyUser('Desk Buddy could not set up Codex', result.error); return; }
   try {
     if (wanted && !installed) {
@@ -4708,7 +4721,7 @@ app.whenReady().then(async () => {
       getPages: pagesSnapshot, onGoto: gotoPageFromMenu,
       discordApp: discordAppHost,
       obsApp: obsService,
-      deskBuddy: { token: deskBuddyToken(), handle: createMcpHandler({ board: buddyBoard }).handle },
+      deskBuddy: { token: () => codexApprovalsOn() ? deskBuddyToken() : null, handle: createMcpHandler({ board: buddyBoard, available: () => buddyContents().length > 0 }).handle },
       // Voice-panel app registry: each entry gets the full /<appId>/* route surface (see
       // sysserver.js). voiceToken gates the claude approval hook's /approval-request long-poll.
       voiceApps: {
@@ -6120,7 +6133,7 @@ app.on('window-all-closed', () => {});
 app.on('before-quit', (event) => {
   // Any quit path that did not already ask (Cmd+Q, installer, OS) is held here until confirmed.
   if (!confirmQuitIfBusy()) { event.preventDefault(); return; }
-  try { buddyBoard.cancelAll(); syncDeskBuddyCodex(false); } catch (e) {}   // leave nothing pointing at a closed panel
+  try { syncDeskBuddyCodex(false); } catch (e) {}   // leave nothing pointing at a closed panel
   try { clearInterval(saverTimer); } catch (e) {}             // stop the screensaver idle check
   try { discordService.stop(); } catch (e) {}                 // close Discord IPC and cancel reconnect timers
   try { reservedDisplay.stop(); } catch (e) {}                // release WinEvent hooks and terminate the native helper

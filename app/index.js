@@ -590,9 +590,9 @@
   // The panel's own touch screen arrives as raw points, not DOM events, so the ticket is hit-tested
   // here. What a finger is on is decided when it first lands: a ticket that appears under a resting
   // finger is not pressed. The answer is given on lift, on the same button; sliding off, a second
-  // finger or the page menu opening calls it off. Silence counts as a lift only while this screen
-  // has never been seen to report one (action 0).
-  let fingerDown = false, fingerOnTicket = false, fingerPress = null, fingerAt = null, fingerIdle = null, liftsReported = false;
+  // finger or the page menu opening calls it off. Only a reported lift (action 0) answers: silence
+  // could as well be a lost report, so it just drops the press.
+  let fingerDown = false, fingerOnTicket = false, fingerPress = null, fingerIdle = null;
   const inside = (p, x, y, el) => p.x >= x && p.x < x + el.offsetWidth && p.y >= y && p.y < y + el.offsetHeight;
   const buttonAt = p => Array.from(ticket.querySelectorAll('button')).find(b =>
     !b.hidden && inside(p, ticket.offsetLeft + ticket.clientLeft + b.offsetLeft, ticket.offsetTop + ticket.clientTop + b.offsetTop, b));
@@ -608,19 +608,19 @@
     const stage = q => ({ x: q.x, y: 480 - q.y });
     if (!down.length) {
       const up = pts.find(q => q.action === 0), owned = fingerOnTicket;
-      if (up) { liftsReported = true; liftFinger(stage(up)); }
+      if (up) liftFinger(stage(up));
       return owned;
     }
-    fingerAt = stage(down[0]);
+    const fingerAt = stage(down[0]);
     if (!fingerDown) {
       fingerDown = true;
       fingerOnTicket = !selOpen && !introOpen && ticket.classList.contains('show') && inside(fingerAt, ticket.offsetLeft, ticket.offsetTop, ticket);
       const button = fingerOnTicket ? buttonAt(fingerAt) : null;
       fingerPress = button ? { id: ticketId, button } : null;
     }
-    if (fingerPress && (down.length > 1 || selOpen || introOpen || buttonAt(fingerAt) !== fingerPress.button)) fingerPress = null;
+    if (fingerPress && (down.length > 1 || pts.length > down.length || selOpen || introOpen || buttonAt(fingerAt) !== fingerPress.button)) fingerPress = null;
     clearTimeout(fingerIdle);
-    fingerIdle = setTimeout(() => liftFinger(liftsReported ? null : fingerAt), 140);
+    fingerIdle = setTimeout(() => liftFinger(null), 140);
     return fingerOnTicket;
   }
   ticket.querySelectorAll('button').forEach(button => {

@@ -108,7 +108,7 @@ const lucidSubscribers = new Set();   // open SSE responses for the LucidType pa
 let diagnosticsHtml = FALLBACK;
 let obsviewHtml = FALLBACK;
 let musicHtml = FALLBACK, githubHtml = FALLBACK, meetingHtml = FALLBACK, keyshortcutsHtml = FALLBACK, recorderHtml = FALLBACK, slideHtml = FALLBACK, castHtml = FALLBACK, lucidtypeHtml = FALLBACK, lucidtypeDictateHtml = FALLBACK, pagesHtml = FALLBACK, deskBuddyHtml = FALLBACK;
-let deskBuddy = null;                    // { token, handle(message, reply) } -- Codex's approval hook (MCP)
+let deskBuddy = null;                    // { token(), handle(message, reply, session) } -- Codex's approval hook (MCP)
 // Claude Code voice app wiring (all optional, supplied via start(opts) -- see main.js).
 // Voice-panel app registry: appId (also the URL path prefix) -> { handlers, voiceToken, htmlFile,
 // htmlContent }. `handlers` is a voicepanel-host.js handlers object; every voice app shares the
@@ -779,8 +779,9 @@ async function handler(req, res) {
   // Codex's approval hook, not a browser: anything carrying browser headers is refused, and the
   // per-install token is required. A tap on the panel is the only thing that can answer it.
   if (url === '/desk-buddy/mcp') {
-    if (!deskBuddy) { res.writeHead(404); res.end(); return; }
-    if (req.headers.origin || req.headers['sec-fetch-site'] || req.headers.authorization !== 'Bearer ' + deskBuddy.token) { res.writeHead(403); res.end(); return; }
+    const token = deskBuddy && deskBuddy.token();   // null while approvals are switched off
+    if (!token) { res.writeHead(404); res.end(); return; }
+    if (req.headers.origin || req.headers['sec-fetch-site'] || req.headers.authorization !== 'Bearer ' + token) { res.writeHead(403); res.end(); return; }
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
     let message; try { message = await readJsonBody(req, 64 * 1024); } catch (e) { res.writeHead(400); res.end(); return; }
     let onClose = () => {};
