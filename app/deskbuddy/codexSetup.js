@@ -27,8 +27,9 @@ const hookGroup = () => ({
   }],
 });
 
-const HEADER = new RegExp('^\\s*\\[\\s*mcp_servers\\s*\\.\\s*"?' + SERVER + '"?\\s*(\\.[^\\]]*)?\\]');
+const HEADER = new RegExp('^\\s*\\[\\s*mcp_servers\\s*\\.\\s*(["\']?)' + SERVER + '\\1\\s*(\\.[^\\]]*)?\\]');
 const BACKUPS_KEPT = 3;
+const BACKUP_STAMP = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[0-9a-f]{6}$/;
 const fingerprint = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 // Split config.toml into our server's tables and everything else, byte for byte. Works by table
@@ -53,6 +54,9 @@ function splitServer(toml) {
     else if (/^\s*(#.*)?\r?\n?$/.test(line)) trailing.push(line);
     else { ours.push(...trailing, line); trailing = []; }
   }
+  // At the end of the file, blank lines go with our block; anything from the first comment stays.
+  const comment = trailing.findIndex(l => l.trim().startsWith('#'));
+  if (comment >= 0) kept.push(...trailing.slice(comment));
   return { rest: kept.join(''), ours: ours.join('') };
 }
 
@@ -65,6 +69,9 @@ function withoutServer(toml) {
 function withServer(toml, port, token) {
   if (/^\s*mcp_servers\s*=/m.test(toml)) throw new Error('config.toml lists its MCP servers in a form the panel cannot add to safely.');
   const base = withoutServer(toml);
+  if (base.split(/\r?\n/).some(l => !/^\s*#/.test(l) && l.includes(SERVER) && /^\s*(\[|[\w"'.-]*mcp_servers)/.test(l))) {
+    throw new Error('config.toml already mentions "' + SERVER + '" in a form the panel cannot edit safely.');
+  }
   const eol = /\r\n/.test(toml) ? '\r\n' : '\n';
   const block = [
     COMMENT,
@@ -123,14 +130,14 @@ function backUp(file) {
   fs.chmodSync(original, 0o600);
   fs.chmodSync(copy, 0o600);
   const prefix = path.basename(file) + '.bedrock-bak-';
-  const old = fs.readdirSync(path.dirname(file)).filter(n => n.startsWith(prefix)).sort().slice(0, -BACKUPS_KEPT);
+  const old = fs.readdirSync(path.dirname(file)).filter(n => n.startsWith(prefix) && BACKUP_STAMP.test(n.slice(prefix.length))).sort().slice(0, -BACKUPS_KEPT);
   for (const name of old) fs.unlinkSync(path.join(path.dirname(file), name));
 }
 
 // Replace a file only if it still holds `before`, keeping its permissions.
-function replace(file, before, after) {
+function replace(file, before, after, secret) {
   const temp = file + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
-  const mode = before === null ? 0o600 : fs.statSync(file).mode & 0o777;
+  const mode = before === null || secret ? 0o600 : fs.statSync(file).mode & 0o777;
   try {
     fs.writeFileSync(temp, after, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     fs.chmodSync(temp, mode);
@@ -144,7 +151,7 @@ function commit(changes) {
   for (const c of changes) if (c.before !== null) backUp(c.file);
   const done = [];
   try {
-    for (const c of changes) { replace(c.file, c.before, c.after); done.push(c); }
+    for (const c of changes) { replace(c.file, c.before, c.after, c.secret); done.push(c); }
   } catch (e) {
     for (const c of done.reverse()) {
       try {
@@ -183,13 +190,18 @@ function syncCodex({ wanted, running, port, token, recordFile, dir }) {
     const nextHooks = running === false ? null : editHooks(hooks || '', wanted, record && record.hook);
     const nextConfig = adding ? withServer(config || '', port, token) : withoutServer(config || '');
     const changes = [];
-    if (nextConfig !== (config || '')) changes.push({ file: configFile, before: config, after: nextConfig });
+    if (nextConfig !== (config || '')) changes.push({ file: configFile, before: config, after: nextConfig, secret: adding });
     if (nextHooks !== null) changes.push({ file: hooksFile, before: hooks, after: nextHooks });
+    const previous = read(recordFile);
     if (adding) {
       // Recorded before writing: a crash halfway must still leave entries we recognise as ours.
       fs.writeFileSync(recordFile, JSON.stringify({ token: fingerprint(token), hook: hookGroup().hooks[0] }), { mode: 0o600 });
     }
-    commit(changes);
+    try { commit(changes); }
+    catch (e) {
+      if (adding) { if (previous === null) fs.unlinkSync(recordFile); else fs.writeFileSync(recordFile, previous); }
+      throw e;
+    }
     if (!wanted && running !== false) fs.unlinkSync(recordFile);
     return { ok: true, changed: changes.length > 0, installed: adding && !record };
   } catch (e) {

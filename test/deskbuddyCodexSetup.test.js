@@ -137,3 +137,37 @@ test('backups stay few and the first original is kept', t => {
   assert.ok(h.backups().filter(n => n.startsWith('config.toml')).length <= 3);
   assert.strictEqual(h.read('config.toml.bedrock-original'), USER_TOML);
 });
+
+test('only our own backups are pruned', t => {
+  const h = home(t, { 'config.toml': USER_TOML, 'config.toml.bedrock-bak-keep-me': 'mine' });
+  for (let i = 0; i < 6; i++) { h.sync(); h.sync({ running: false }); }
+  assert.strictEqual(h.read('config.toml.bedrock-bak-keep-me'), 'mine');
+});
+
+test('a trailing comment stays, and other spellings of our name are handled', t => {
+  const h = home(t);
+  h.sync();
+  fs.appendFileSync(path.join(h.dir, 'config.toml'), '# my note\n');
+  h.sync({ running: false });
+  assert.strictEqual(h.read('config.toml'), '# my note\n');
+
+  const quoted = "[mcp_servers.'" + SERVER + "']\nurl = \"http://127.0.0.1:9/x\"\n";
+  const theirs = home(t, { 'config.toml': quoted });
+  assert.strictEqual(theirs.sync().ok, false);
+  assert.strictEqual(theirs.read('config.toml'), quoted);
+  const dotted = 'mcp_servers.' + SERVER + '.url = "http://127.0.0.1:9/x"\n';
+  const other = home(t, { 'config.toml': dotted });
+  assert.strictEqual(other.sync().ok, false);
+  assert.strictEqual(other.read('config.toml'), dotted);
+});
+
+test('after a failed first setup, the next one still counts as first', t => {
+  const h = home(t, { 'config.toml': USER_TOML });
+  const rename = fs.renameSync;
+  t.after(() => { fs.renameSync = rename; });
+  fs.renameSync = () => { throw new Error('disk full'); };
+  assert.strictEqual(h.sync().ok, false);
+  fs.renameSync = rename;
+  assert.strictEqual(h.sync().installed, true);
+});
+
