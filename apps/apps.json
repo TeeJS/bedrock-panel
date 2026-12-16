@@ -6169,7 +6169,7 @@
         "key": "approveClaude",
         "label": "Approve Claude Code here",
         "type": "bool",
-        "help": "Adds Bedrock Panel to Claude Code's settings while the panel is running (the old file is backed up) and removes it when you quit. Claude Code picks the change up by itself. If the panel crashes, another program on this computer could answer in its place until you restart it."
+        "help": "Adds Bedrock Panel to Claude Code's settings while the panel is running (the old file is backed up) and removes it when you quit. If Claude Code is already open and nothing shows, reopen it. So old requests clear, Claude Code also sends the panel, on this computer only, what each command printed and its last reply; the panel does not keep them. If the panel crashes, another program on this computer could answer in its place until you restart it."
       }
     ]
   },

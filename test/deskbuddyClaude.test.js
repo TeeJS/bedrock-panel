@@ -87,7 +87,7 @@ test('hooks are added while running, removed on quit, and others are kept', () =
   assert.deepStrictEqual(h.run(), { ok: true, changed: true, installed: true });
   const on = h.json();
   assert.strictEqual(on.model, 'opus');
-  assert.strictEqual(on.hooks.PermissionRequest[0].matcher, 'Bash|PowerShell');
+  assert.strictEqual(on.hooks.PermissionRequest[0].matcher, '^(Bash|PowerShell)$');
   assert.strictEqual(on.hooks.PermissionRequest[0].hooks[0].url, 'http://127.0.0.1:5000/desk-buddy/claude');
   assert.strictEqual(on.hooks.Stop.length, 2);
   assert.strictEqual(fs.readFileSync(h.file + '.bedrock-original', 'utf8'), original);

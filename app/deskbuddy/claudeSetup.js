@@ -10,7 +10,7 @@ const os = require('os');
 const { read, commit, fingerprint, isObject } = require('./codexSetup');
 
 const ROUTE = '/desk-buddy/claude';
-const MATCHER = 'Bash|PowerShell';   // commands only: the one kind the ticket can show in full
+const MATCHER = '^(Bash|PowerShell)$';   // commands only: the one kind the ticket can show in full
 
 const claudeHome = env => (env && env.CLAUDE_CONFIG_DIR) || path.join(os.homedir(), '.claude');
 
