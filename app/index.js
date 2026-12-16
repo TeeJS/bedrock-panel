@@ -552,3 +552,29 @@
     clearTimeout(volT); volT = setTimeout(() => { vol.style.opacity = 0; vol.classList.remove('notice'); }, 2800);
   }
   panelApi.onNotice(flashNotice);
+
+  // ---- Desk Buddy approval ticket ----
+  // A tap counts only if the finger went down and came up on the same ticket, so a request that
+  // arrives under a falling finger can't be answered by it.
+  const ticket = document.getElementById('ticket');
+  let ticketId = null, ticketPressed = null;
+  panelApi.onBuddyTickets(list => {
+    const t = list && list[0];
+    ticketId = t ? t.id : null;
+    ticket.classList.toggle('show', !!t);
+    if (!t) return;
+    const text = (cls, value) => { ticket.querySelector(cls).textContent = value; };
+    text('.tk-title', t.agent + ' \u00b7 ' + t.project);
+    text('.tk-more', list.length > 1 ? (list.length - 1) + ' more waiting' : '');
+    text('.tk-folder', t.tool + ' in ' + t.folder);
+    text('.tk-detail', t.detail);
+    text('.tk-reason', t.reason);
+    ticket.querySelector('[data-choice="allow"]').hidden = !t.canAllow;
+  });
+  ticket.querySelectorAll('button').forEach(button => {
+    button.addEventListener('pointerdown', () => { ticketPressed = ticketId; });
+    button.addEventListener('click', () => {
+      const id = ticketPressed; ticketPressed = null;
+      if (id && id === ticketId) panelApi.buddyDecide(id, button.dataset.choice);
+    });
+  });

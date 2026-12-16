@@ -32,4 +32,6 @@ contextBridge.exposeInMainWorld('bedrockPanel', {
   onMicToggle(callback) { return on('micToggle', callback); },
   onReloadDashboard(callback) { return on('reloadDashboard', callback); },
   onNotice(callback) { return on('notice', callback); },
+  onBuddyTickets(callback) { return on('buddyTickets', callback); },
+  buddyDecide(id, choice) { ipcRenderer.send('buddyDecide', { id, choice }); },
 });

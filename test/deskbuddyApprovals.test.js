@@ -136,3 +136,15 @@ test('Allow is withheld when the whole action cannot be shown', () => {
   assert.strictEqual(t.b.decide(id, 'allow'), false);
   assert.strictEqual(t.answers.length, 0);
 });
+
+test('a folder that cannot be shown exactly blocks Allow or gets no ticket', () => {
+  const t = board();
+  const id = t.open('claude', hook({ cwd: 'D:\\Github\\open-quake\u202e' }));
+  assert.strictEqual(t.b.list()[0].canAllow, false);
+  assert.ok(!t.b.list()[0].project.includes('\u202e'));
+  assert.strictEqual(t.b.decide(id, 'allow'), false);
+  t.open('claude', hook({ cwd: 'D:\\a\tb' }));
+  assert.strictEqual(t.b.list()[1].canAllow, false);
+  assert.strictEqual(t.open('claude', hook({ cwd: 'D:\\a\nb' })), null);
+  assert.strictEqual(t.open('claude', hook({ cwd: '   ' })), null);
+});

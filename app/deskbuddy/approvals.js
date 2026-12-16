@@ -108,22 +108,23 @@ function createTicketBoard(options) {
   // Returns the ticket id, or null when the request was passed straight back with no decision.
   function open(agent, hook, respond) {
     const valid = Object.prototype.hasOwnProperty.call(AGENTS, agent) && hook && typeof hook === 'object' &&
-      hook.hook_event_name === 'PermissionRequest' && isText(hook.tool_name) && isText(hook.session_id) && isText(hook.cwd);
+      hook.hook_event_name === 'PermissionRequest' && isText(hook.tool_name) && isText(hook.session_id) &&
+      isText(hook.cwd) && hook.cwd.trim() !== '' && !/[\r\n]/.test(hook.cwd);
     if (!valid || pending.size >= maxPending) { try { respond(null); } catch (e) {} return null; }
     const id = newId();
     const action = describeAction(hook.tool_name, hook.tool_input);
     const ticket = {
       id,
       agent: AGENTS[agent],
-      project: projectName(hook.cwd),
+      project: projectName(scrub(hook.cwd)),
       folder: folderLabel(hook.cwd),
       tool: hook.tool_name.slice(0, 80),
       detail: action.detail,
       canAllow: action.canAllow,
       reason: action.reason,
     };
-    // A folder too long to show in full could be mistaken for another one with the same name.
-    if (ticket.canAllow && scrub(hook.cwd) !== ticket.folder) { ticket.canAllow = false; ticket.reason = 'The folder cannot be shown in full. Check it on the computer.'; }
+    // The folder must be on screen exactly as it is, or it could be mistaken for another one.
+    if (ticket.canAllow && hook.cwd !== ticket.folder) { ticket.canAllow = false; ticket.reason = 'The folder cannot be shown exactly. Check it on the computer.'; }
     const entry = { ticket, respond, agent, sessionId: hook.session_id, turnId: turnOf(hook), fingerprint: fingerprint(hook.tool_name, hook.tool_input) };
     entry.timer = setTimer(() => settle(id, null), timeouts[agent]);
     if (entry.timer && entry.timer.unref) entry.timer.unref();
