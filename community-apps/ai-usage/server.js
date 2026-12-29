@@ -3,12 +3,13 @@
 // AI Usage — host-side data engine.
 // Reads local Claude Code (~/.claude) and Codex CLI (~/.codex) session logs and
 // aggregates token usage; queries the GitHub billing API for Copilot AI-credit
-// usage. Everything runs in the host process (full fs/network) and returns only
+// usage; asks Google's agy tool for Antigravity limits. Everything runs in the host process (full fs/network) and returns only
 // pre-aggregated numbers to the page — no raw log contents, no secrets, leave here.
 
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { execFile } = require('child_process');
 
 const DAY_MS = 86400000;
 const SPARK_DAYS = 14;
@@ -627,6 +628,94 @@ async function codexLiveLimits(options) {
   return data;
 }
 
+// ── Antigravity limits (account-global) via Google's own command-line tool ─────
+// `agy usage --json` reports what is left of each limit. We only ever run Google's tool: calling
+// its servers directly with the Antigravity sign-in is reported to get accounts suspended.
+const AGY_MIN_INTERVAL = 300000;
+const AGY_TIMEOUT_MS = 20000;
+const AGY_STALE_SEC = 900;
+const AGY_GROUPS = [
+  { key: 'gemini', option: 'antigravityGemini', label: 'Gemini models' },
+  { key: '3p', option: 'antigravity3p', label: 'Claude and GPT models' },
+];
+function isFile(p) { try { return fs.statSync(p).isFile(); } catch (e) { return false; } }
+function findAgy(deps) {
+  const d = Object.assign({ platform: process.platform, env: process.env, home: os.homedir(), isFile }, deps);
+  const win = d.platform === 'win32';
+  const p = win ? path.win32 : path.posix;
+  const dirs = String(d.env.PATH || d.env.Path || '').split(win ? ';' : ':').map(s => s.trim().replace(/^"|"$/g, ''));
+  // Google's default install folders; an app started before the install doesn't have the new PATH yet.
+  dirs.push(win ? p.join(d.env.LOCALAPPDATA || p.join(d.home, 'AppData', 'Local'), 'agy', 'bin') : p.join(d.home, '.local', 'bin'));
+  return dirs.filter(dir => p.isAbsolute(dir)).map(dir => p.join(dir, win ? 'agy.exe' : 'agy')).find(d.isFile) || null;
+}
+function runAgy(file, args) {
+  return new Promise(resolve => {
+    const child = execFile(file, args, { windowsHide: true, timeout: AGY_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      resolve({ code: err ? (typeof err.code === 'number' ? err.code : null) : 0, timedOut: !!(err && err.killed), stdout: String(stdout || '') });
+    });
+    if (child.stdin) { child.stdin.on('error', () => {}); child.stdin.end(); }   // never wait for typed input
+  });
+}
+function agyLimit(b) {
+  if (!b) return { pct: null, resetsAt: null };
+  const resetsAt = toEpoch(b.reset_time);
+  // The tool leaves out zero values, so a used-up limit has a reset time but no remaining_fraction.
+  const left = typeof b.remaining_fraction === 'number' ? b.remaining_fraction : (resetsAt ? 0 : null);
+  return { pct: left == null ? null : pctOf((1 - left) * 100), resetsAt };
+}
+function parseAntigravity(j) {
+  const data = j && j.status === 'SUCCESS' && j.command && j.command.data;
+  if (!data || !Array.isArray(data.groups)) return null;
+  const buckets = data.groups.flatMap(g => (g && Array.isArray(g.buckets) ? g.buckets : [])).filter(Boolean);
+  const groups = AGY_GROUPS.map(({ key, label }) => {
+    const five = agyLimit(buckets.find(b => b.id === key + '-5h'));
+    const week = agyLimit(buckets.find(b => b.id === key + '-weekly'));
+    return { key, label, limit: { fiveHourPct: five.pct, fiveHourResetsAt: five.resetsAt, weeklyPct: week.pct, weeklyResetsAt: week.resetsAt } };
+  });
+  return groups.some(g => g.limit.fiveHourPct != null || g.limit.weeklyPct != null) ? groups : null;
+}
+async function readAntigravity(run, exe) {
+  // Asked first because it only answers yes or no: a signed-out `usage` might try to open a sign-in page.
+  const status = await run(exe, ['login', '--status']);
+  if (status.timedOut) return { error: 'Antigravity took too long to answer.' };
+  if (status.code === 1) return { error: 'Antigravity is signed out. Run agy in a terminal to sign in.' };
+  if (status.code !== 0) return { error: 'The Antigravity check failed.' };
+  const usage = await run(exe, ['usage', '--json']);
+  if (usage.timedOut) return { error: 'Antigravity took too long to answer.' };
+  if (usage.code !== 0) return { error: 'The Antigravity usage check failed.' };
+  let groups = null;
+  try { groups = parseAntigravity(JSON.parse(usage.stdout)); } catch (e) {}
+  return groups ? { groups } : { error: 'Antigravity\'s answer could not be read.' };
+}
+function createAntigravity(deps) {
+  const d = Object.assign({ run: runAgy, find: findAgy, isFile, now: Date.now }, deps);
+  let cache = { exe: null };
+  return async function antigravityUsage(options) {
+    const wanted = AGY_GROUPS.filter(g => String(options[g.option]) !== 'false').map(g => g.key);
+    if (!wanted.length) return { ok: true, configured: false };
+    const saved = String(options.antigravityPath || '').trim();
+    if (saved && !d.isFile(saved)) return { ok: false, configured: true, error: 'Antigravity\'s tool isn\'t at its saved location.' };
+    const exe = saved || d.find();
+    if (!exe) return { ok: true, configured: false };
+    if (cache.exe !== exe) cache = { exe, at: null, groups: null, updatedAt: null, error: null, inFlight: null };
+    const c = cache;
+    if (!c.inFlight && (c.at == null || d.now() - c.at >= AGY_MIN_INTERVAL)) {
+      c.inFlight = readAntigravity(d.run, exe).catch(() => ({ error: 'The Antigravity check failed.' })).then(r => {
+        c.at = d.now();
+        c.error = r.error || null;
+        if (r.groups) { c.groups = r.groups; c.updatedAt = Math.floor(c.at / 1000); }
+        c.inFlight = null;
+      });
+    }
+    if (c.inFlight) await c.inFlight;
+    if (!c.groups) return { ok: false, configured: true, error: c.error };
+    return {
+      ok: true, configured: true, groups: c.groups.filter(g => wanted.includes(g.key)),
+      updatedAt: c.updatedAt, stale: !!c.error || d.now() / 1000 - c.updatedAt > AGY_STALE_SEC,
+    };
+  };
+}
+const antigravityUsage = createAntigravity();
 // ── Dispatch ───────────────────────────────────────────────────────────────────
 function homeSub(sub, override) {
   const o = String(override || '').trim();
@@ -659,6 +748,7 @@ async function handle(action, context) {
       return { ok: true, period, sessions: s.sessions, files: s.files, limit, ...summary, dir: fs.existsSync(dir) };
     }
     if (action === 'copilot') return await copilotUsage(options);
+    if (action === 'antigravity') return await antigravityUsage(options);
     return { ok: false, error: 'unknown action' };
   } catch (error) {
     return { ok: false, error: String(error && error.message || error || 'request failed') };
@@ -667,5 +757,5 @@ async function handle(action, context) {
 
 module.exports = {
   handle,
-  _test: { copilotUsage, githubGet, normalizeCopilotUsage, GITHUB_API_VERSION },
+  _test: { copilotUsage, githubGet, normalizeCopilotUsage, GITHUB_API_VERSION, createAntigravity, findAgy, parseAntigravity },
 };

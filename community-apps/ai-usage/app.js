@@ -1,14 +1,16 @@
 'use strict';
 
-const RUNNING_VERSION = '1.1.1';
+const RUNNING_VERSION = '1.2.0';
 const params = new URLSearchParams(location.search);
 const refreshSeconds = Math.max(15, Math.min(300, parseInt(params.get('refreshSeconds'), 10) || 30));
 const PERIODS = ['today', '7d', '30d', 'all'];
 const PERIOD_LABEL = { today: 'today', '7d': '7 days', '30d': '30 days', all: 'all time' };
-const ACCENT = { claude: '#e08a5c', codex: '#19c39a', copilot: '#a179f2' };
+const ACCENT = { claude: '#e08a5c', codex: '#19c39a', copilot: '#a179f2', antigravity: '#5b9dff' };
 
 let period = PERIODS.includes(params.get('period')) ? params.get('period') : '7d';
 let refreshRequestId = 0;
+let latest = null;        // newest Claude, ChatGPT and Copilot answers
+let antigravity = null;   // newest Antigravity answer; it arrives separately because the tool takes seconds
 
 const $ = s => document.querySelector(s);
 const grid = $('#grid');
@@ -69,18 +71,18 @@ function card(accent, inner) { return '<section class="panel" style="--accent:' 
 function errState(msg) { return '<div class="state err"><h3>Error</h3><p>' + esc(msg) + '</p></div>'; }
 
 // ── Cards ───────────────────────────────────────────────────────────────────
+// Past its reset time the window is over; a new one only starts with the next message.
+function windowRing(label, pct, at, unused) {
+  const over = unused || (at && at * 1000 <= Date.now());
+  return ring(label, over ? 0 : pct, over ? null : at, { big: true, resetText: over ? 'not in use' : '' });
+}
 function claudeCard(d) {
   if (!d.ok) return card(ACCENT.claude, head('Claude', 'Code &middot; Cowork', '') + errState(d.error));
   if (d.accounts) {
-    // Past its reset time the window is over; a new one only starts with the next message.
-    const acctRing = (label, pct, at) => {
-      const over = at && at * 1000 <= Date.now();
-      return ring(label, over ? 0 : pct, over ? null : at, { big: true, resetText: over ? 'not in use' : '' });
-    };
     const g = '<div class="accts">' + d.accounts.map(ac => '<div class="acct"><div class="aname">' + esc(ac.label)
-      + (ac.stale ? ' <span class="stale">&middot; last update ' + ago(Date.now() - ac.updatedAt * 1000) + '</span>' : '') + '</div>'
-      + '<div class="gauges">' + acctRing('5-hour', ac.limit.fiveHourPct, ac.limit.fiveHourResetsAt)
-      + acctRing('Weekly', ac.limit.weeklyPct, ac.limit.weeklyResetsAt) + '</div></div>').join('') + '</div>';
+      + (ac.stale ? ' <span class="stale"><i>&middot; </i>last update ' + ago(Date.now() - ac.updatedAt * 1000) + '</span>' : '') + '</div>'
+      + '<div class="gauges">' + windowRing('5-hour', ac.limit.fiveHourPct, ac.limit.fiveHourResetsAt)
+      + windowRing('Weekly', ac.limit.weeklyPct, ac.limit.weeklyResetsAt) + '</div></div>').join('') + '</div>';
     return card(ACCENT.claude, head('Claude', 'Code &middot; Cowork', '') + g
       + '<div class="foot">This PC, ' + PERIOD_LABEL[period] + ': ' + intc(d.msgs) + ' messages &middot; '
       + num(d.inp + d.out + d.cacheRead + d.cacheWrite) + ' tokens &middot; ' + intc(d.sessions) + ' sessions</div>');
@@ -162,6 +164,15 @@ function copilotCard(d) {
     + '<div class="foot">' + source + fetched + '</div>');
 }
 
+// Antigravity gives an unused limit a reset time that keeps moving, so 0% used is shown as not in use.
+function antigravityCard(d) {
+  if (!d.ok) return card(ACCENT.antigravity, head('Antigravity', 'Google', '') + errState(d.error));
+  const g = '<div class="accts">' + d.groups.map(gr => '<div class="acct"><div class="aname">' + esc(gr.label) + '</div>'
+    + '<div class="gauges">' + windowRing('5-hour', gr.limit.fiveHourPct, gr.limit.fiveHourResetsAt, gr.limit.fiveHourPct === 0)
+    + windowRing('Weekly', gr.limit.weeklyPct, gr.limit.weeklyResetsAt, gr.limit.weeklyPct === 0) + '</div></div>').join('') + '</div>';
+  return card(ACCENT.antigravity, head('Antigravity', 'Google', d.stale ? 'last update ' + ago(Date.now() - d.updatedAt * 1000) : '', 'warn') + g);
+}
+
 function statRow(msgs, tokens, sessions) {
   return '<div class="subrow">'
     + bigstat(intc(msgs), 'Messages &middot; ' + PERIOD_LABEL[period])
@@ -184,24 +195,36 @@ function stampUpdated() {
 async function refreshAll() {
   const requestId = ++refreshRequestId;
   const dot = $('#updated').querySelector('.dot'); if (dot) dot.className = 'dot busy';
+  apiCall('antigravity').catch(e => ({ ok: false, configured: true, error: String(e.message || e) })).then(a => {
+    if (requestId !== refreshRequestId) return;
+    antigravity = a;
+    if (latest) render();
+  });
   const [c, x, p] = await Promise.all([
     apiCall('claude', { period }).catch(e => ({ ok: false, error: String(e.message || e) })),
     apiCall('codex', { period }).catch(e => ({ ok: false, error: String(e.message || e) })),
     apiCall('copilot').catch(e => ({ ok: false, error: String(e.message || e) })),
   ]);
   if (requestId !== refreshRequestId) return;
+  latest = { c, x, p };
+  render();
+  stampUpdated();
+}
+function render() {
+  const { c, x, p } = latest;
+  const a = antigravity;
   const cards = [];
   // Show a service only when it has real data (or errored) — never an empty/placeholder panel.
   if (c.ok ? (c.files > 0 || c.limit || c.accounts) : true) cards.push(claudeCard(c));
   if (x.ok ? (x.files > 0 || x.limit) : true) cards.push(codexCard(x));
   if (p.configured) cards.push(copilotCard(p));       // hidden entirely when GitHub isn't set up
+  if (a && a.configured) cards.push(antigravityCard(a));   // hidden when agy isn't installed or both switches are off
   if (!cards.length) {
-    cards.push(card('#7f8c8b', '<div class="state"><h3>No AI usage found</h3><p>No Claude&nbsp;Code or Codex logs on this machine yet, and Copilot isn&rsquo;t connected.</p></div>'));
+    cards.push(card('#7f8c8b', '<div class="state"><h3>No AI usage found</h3><p>No Claude&nbsp;Code or Codex logs on this machine yet, and Copilot and Antigravity aren&rsquo;t connected.</p></div>'));
   }
-  // Two accounts need a wider Claude card (it is always first when shown).
-  grid.style.gridTemplateColumns = (c.accounts && c.accounts.length > 1 ? '1.4fr ' : '1fr ') + '1fr '.repeat(cards.length - 1);
+  // Two sets of limits side by side need a wider card.
+  grid.style.gridTemplateColumns = cards.map(h => (h.split('class="acct"').length > 2 ? '1.4fr' : '1fr')).join(' ');
   grid.innerHTML = cards.join('');
-  stampUpdated();
 }
 function applyPeriod(pd) {
   if (!PERIODS.includes(pd)) return;
@@ -226,7 +249,7 @@ window.oqKnob = function (ev) {
 };
 
 document.documentElement.dataset.theme = params.get('_dark') === '0' ? 'light' : 'dark';
-$('#brandtag').textContent = 'Claude · ChatGPT · Copilot';
+$('#brandtag').textContent = 'Claude · ChatGPT · Copilot · Antigravity';
 
 setInterval(async () => {
   try {
