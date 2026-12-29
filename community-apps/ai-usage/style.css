@@ -130,6 +130,10 @@ button:focus:not(:focus-visible) { outline: none; }
 .bigstat .v { font-size: 28px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bigstat .l { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .foot { font-size: 14px; color: var(--faint); margin-top: 10px; text-align: center; }
+.subrow + .foot { flex: none; font-size: 15px; margin-top: 6px; white-space: nowrap; }
+.gauges:has(~ .subrow + .foot) .gauge { gap: 3px; }
+.subrow:has(+ .foot) { margin-top: 6px; }
+.subrow:has(+ .foot) .bigstat { padding-top: 7px; padding-bottom: 7px; }
 
 /* Four cards showing: keep whole numbers readable. */
 @container panel (max-width: 360px) {

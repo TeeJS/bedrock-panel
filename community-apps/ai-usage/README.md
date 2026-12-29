@@ -17,8 +17,12 @@ The Codex, Copilot and Antigravity gauges use their own fixed windows.
 This is a **served drop-in with a host-side `server.js`**, so installing it shows the standard
 "contains executable code" prompt. That code reads local session logs, calls GitHub's billing
 API and runs `agy`. It returns only aggregated numbers to the page; **raw log contents and your GitHub token never
-leave the host**. The first scan of a large history takes a few seconds, then a cached per-file
-index makes refreshes near-instant.
+leave the host**. Logs are read in the background, one at a time, so a large history never holds up the
+panel. Each card appears as soon as it is ready, and shows how many logs are left to read the first
+time. After that only new and changed logs are read. Codex's compressed logs (`.jsonl.zst`) are included.
+
+A session is a conversation you opened that was active in the chosen period. Helper agents that Claude or
+Codex started aren't counted as sessions, but their messages and tokens are included.
 
 The Copilot panel uses GitHub's current personal AI-credit billing endpoint. It falls back to the
 legacy premium-request and general usage endpoints for accounts that have not moved to AI credits.
@@ -29,7 +33,8 @@ check fails, it keeps the last reading and shows its age. The Gemini app's own l
 aren't shown: Google offers no official way to read them.
 
 > The Claude and ChatGPT figures reflect **CLI usage on this machine** (Claude Code / Cowork and
-> the Codex CLI). They cannot see usage from web apps because those do not write local logs. The
+> the Codex CLI). They cannot see usage from web apps because those do not write local logs. The ChatGPT
+> limit gauges are account-wide and cover both ChatGPT and Codex. The
 > Claude "spend" is an **estimate** at first-party API rates; it is not a bill.
 
 ## Options
