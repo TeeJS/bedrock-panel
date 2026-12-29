@@ -9,7 +9,9 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const zlib = require('zlib');
 const { execFile } = require('child_process');
+const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
 const DAY_MS = 86400000;
 const SPARK_DAYS = 14;
@@ -34,17 +36,25 @@ function modelCost(model, t) {
 }
 
 // ── Small fs helpers ───────────────────────────────────────────────────────────
-function walkJsonl(dir, out) {
+async function walkJsonl(dir, out, zst) {
   let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return out; }
+  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return out; }
+  const dirs = [];
   for (const ent of entries) {
     const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) walkJsonl(full, out);
-    else if (ent.isFile() && ent.name.endsWith('.jsonl')) out.push(full);
+    if (ent.isDirectory()) dirs.push(full);
+    else if (ent.isFile() && (ent.name.endsWith('.jsonl') || (zst && ent.name.endsWith('.jsonl.zst')))) out.push(full);
   }
+  for (const d of dirs) await walkJsonl(d, out, zst);
   return out;
 }
-function dayKey(iso) {
+async function statAll(files) {
+  const stats = new Map();
+  for (let i = 0; i < files.length; i += 32) {
+    await Promise.all(files.slice(i, i + 32).map(async f => { try { stats.set(f, await fs.promises.stat(f)); } catch (e) {} }));
+  }
+  return stats;
+}function dayKey(iso) {
   // Local-day bucket. Codex/Claude timestamps are ISO-8601 (UTC) — group by local date.
   const d = new Date(iso);
   if (isNaN(d)) return null;
@@ -60,59 +70,100 @@ function addUsage(days, date, model, u) {
   t.inp += u.inp || 0; t.out += u.out || 0; t.cw += u.cw || 0; t.cr += u.cr || 0; t.msgs += u.msgs || 0;
 }
 
-// ── Claude parse ───────────────────────────────────────────────────────────────
-// Per-file cache keyed by mtime+size, so steady-state polls only re-read the 1–2
-// files a live session is still appending to.
-const claudeCache = new Map(); // path -> { mtimeMs, size, days, hasUsage }
+// ── Log reading ────────────────────────────────────────────────────────────────
+// Logs add up to gigabytes, and a single one can be too big to hold as text. So a worker thread reads
+// them, a piece at a time, and the panel never waits. Only small per-day totals are kept, cached per
+// file by mtime+size, so each refresh reads just the logs that changed.
+const claudeCache = new Map(); // path -> { mtimeMs, size, days, offset }
+const codexCache = new Map();  // path -> { mtimeMs, size, days, latest, helper }
+const HEAD_BYTES = 400;
+const MAX_LINE = 64 * 1024 * 1024;
 
-function parseClaudeFile(file) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return null; }
-  const days = {};
-  let hasUsage = false;
-  for (const line of text.split('\n')) {
-    if (!line || line.indexOf('"usage"') === -1) continue; // cheap prefilter
+// Calls onLine with each complete line. When headTest is given, a line is dropped as soon as its
+// first HEAD_BYTES fail the test. Returns how many bytes the complete lines took.
+async function readLines(stream, onLine, headTest) {
+  let parts = [], length = 0, wanted = headTest ? null : true, complete = 0;
+  const check = () => {
+    const joined = Buffer.concat(parts);
+    wanted = headTest.test(joined.toString('latin1', 0, HEAD_BYTES));
+    parts = wanted ? [joined] : [];
+  };
+  const add = buf => {
+    length += buf.length;
+    if (wanted === false || !buf.length) return;
+    if (length > MAX_LINE) { wanted = false; parts = []; return; }
+    parts.push(buf);
+    if (wanted === null && length >= HEAD_BYTES) check();
+  };
+  for await (const chunk of stream) {
+    let from = 0, nl;
+    while ((nl = chunk.indexOf(10, from)) !== -1) {
+      add(chunk.subarray(from, nl));
+      if (wanted === null && length) check();
+      if (wanted && length) onLine(parts.length > 1 ? Buffer.concat(parts) : parts[0]);
+      complete += length + 1;
+      parts = []; length = 0; wanted = headTest ? null : true;
+      from = nl + 1;
+    }
+    add(chunk.subarray(from));
+  }
+  return complete;
+}
+
+// Claude only ever appends, so a log that grew is continued from where the last read stopped.
+async function readClaudeLog(job) {
+  const days = job.days || {};
+  const from = job.offset || 0;
+  const read = job.size > from ? await readLines(fs.createReadStream(job.file, { start: from, end: job.size - 1, highWaterMark: 1 << 20 }), line => {
+    if (!line.includes('"usage"')) return; // cheap prefilter
     let d;
-    try { d = JSON.parse(line); } catch (e) { continue; }
-    if (d.type !== 'assistant') continue;
-    const msg = d.message; if (!msg) continue;
+    try { d = JSON.parse(line.toString('utf8')); } catch (e) { return; }
+    if (d.type !== 'assistant') return;
+    const msg = d.message; if (!msg) return;
     const model = msg.model;
-    if (!model || model === '<synthetic>') continue;
-    const u = msg.usage; if (!u) continue;
-    hasUsage = true;
+    if (!model || model === '<synthetic>') return;
+    const u = msg.usage; if (!u) return;
     addUsage(days, dayKey(d.timestamp), model, {
       inp: u.input_tokens, out: u.output_tokens,
       cw: u.cache_creation_input_tokens, cr: u.cache_read_input_tokens, msgs: 1,
     });
-  }
-  return { days, hasUsage };
+  }) : 0;
+  return { days, offset: from + read };
 }
+// Helper agents Claude started: their tokens count, but they aren't sessions the user opened.
+function isClaudeHelper(file) { return /[\\/]subagents[\\/]/.test(file) || path.basename(file).startsWith('agent-'); }
 
-// ── Codex parse ──────────────────────────────────────────────────────────────
 // Codex rollout logs: token usage lives in event_msg/token_count payloads
 // (last_token_usage = per-turn); the current model comes from turn_context /
 // session_meta lines that precede them. rate_limits (weekly %/reset) rides along
 // on token_count events — we keep the newest one seen across all files.
-const codexCache = new Map(); // path -> { mtimeMs, size, days, latest }
-
-function parseCodexFile(file) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return null; }
+// Codex compresses logs after a few days; those are unpacked as they are read.
+const CODEX_LINE = /"type"\s*:\s*"(?:session_meta|turn_context|token_count)"/;   // always near the start of the line
+async function readCodexLog(job) {
   const days = {};
   let model = 'codex';
-  let latest = null; // { at, weeklyPct, weeklyResetsAt, w5Pct, w5ResetsAt, model }
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    if (line.indexOf('"model"') === -1 && line.indexOf('token_count') === -1) continue;
+  let helper = null;
+  let latest = null; // { at, model, windows }
+  let stream = fs.createReadStream(job.file, { highWaterMark: 1 << 20 });
+  if (job.file.endsWith('.zst')) {
+    const unpack = zlib.createZstdDecompress();
+    stream.on('error', e => unpack.destroy(e));
+    stream = stream.pipe(unpack);
+  }
+  await readLines(stream, line => {
     let d;
-    try { d = JSON.parse(line); } catch (e) { continue; }
-    if (d.type === 'turn_context' || d.type === 'session_meta') {
-      const m = (d.payload && d.payload.model) || d.model;
-      if (m) model = m;
-      continue;
-    }
+    try { d = JSON.parse(line.toString('utf8')); } catch (e) { return; }
     const p = d.payload;
-    if (!p || p.type !== 'token_count' || !p.info) continue;
+    if (d.type === 'turn_context' || d.type === 'session_meta') {
+      if (d.type === 'session_meta' && helper === null) {     // the first is this log's own; a fork repeats its parent's
+        const source = p && p.source;
+        helper = !!(source && typeof source === 'object' && source.subagent);
+      }
+      const m = (p && p.model) || d.model;
+      if (m) model = m;
+      return;
+    }
+    if (!p || p.type !== 'token_count' || !p.info) return;
     const last = p.info.last_token_usage || {};
     addUsage(days, dayKey(d.timestamp), model, {
       inp: last.input_tokens, out: last.output_tokens,
@@ -129,62 +180,110 @@ function parseCodexFile(file) {
         .map(w => ({ pct: w.used_percent, window: w.window_minutes, resetsAt: w.resets_at }));
       if (windows.length && (!latest || at > latest.at)) latest = { at, model, windows };
     }
-  }
-  return { days, latest };
+  }, CODEX_LINE);
+  return { days, latest, helper: !!helper };
 }
 
-// ── Generic cached scan ────────────────────────────────────────────────────────
-function scan(dirs, cache, parse) {
-  const files = [];
-  for (const d of dirs) if (d) walkJsonl(d, files);
+// The worker reads one log at a time, newest first, and stops when there is nothing left to read.
+const IN_WORKER = !isMainThread && !!workerData && workerData.aiUsageReader === true;
+if (IN_WORKER) {
+  parentPort.on('message', async job => {
+    let result = null;
+    try { result = await (job.kind === 'claude' ? readClaudeLog(job) : readCodexLog(job)); } catch (e) {}
+    parentPort.postMessage(result);
+  });
+}
+const queue = new Map();         // path -> job
+const failed = new Map();        // path -> mtime+size of a log that couldn't be read; retried once it changes
+let reader = null, current = null, cacheDirty = false;
+const stamp = j => j.mtimeMs + '|' + j.size;
+function readNext() {
+  if (current) return;
+  if (!queue.size) { if (reader) { const w = reader; reader = null; w.terminate(); } return; }
+  current = [...queue.values()].reduce((a, b) => (b.mtimeMs > a.mtimeMs ? b : a));
+  queue.delete(current.file);
+  const finish = result => {
+    const job = current;
+    current = null;
+    if (result) {
+      (job.kind === 'claude' ? claudeCache : codexCache).set(job.file, { mtimeMs: job.mtimeMs, size: job.size, ...result });
+      cacheDirty = true;
+    } else failed.set(job.file, stamp(job));
+    readNext();
+  };
+  if (!reader) {
+    const w = reader = new Worker(__filename, { workerData: { aiUsageReader: true } });
+    w.unref();
+    w.on('message', result => { if (reader === w) reader.finish(result); });
+    w.on('error', () => { if (reader === w) { reader = null; w.finish(null); } });   // skip the log it stopped on
+  }
+  reader.finish = finish;
+  reader.postMessage(current);
+}
+
+// ── Totals ─────────────────────────────────────────────────────────────────────
+// Adds up what has been read so far and queues new or changed logs. `loading` counts the logs never
+// read before; one that only grew keeps its last totals until the worker catches up.
+async function scan(kind, dirs, start) {
+  const cache = kind === 'claude' ? claudeCache : codexCache;
+  const zst = kind === 'codex' && typeof zlib.createZstdDecompress === 'function';
+  let files = [];
+  for (const d of dirs) if (d) await walkJsonl(d, files, zst);
+  if (zst) {                               // a log being compressed exists twice for a moment
+    const plain = new Set(files.filter(f => f.endsWith('.jsonl')).map(f => path.basename(f)));
+    files = files.filter(f => !f.endsWith('.zst') || !plain.has(path.basename(f, '.zst')));
+  }
+  const stats = await statAll(files);
   const merged = {}; // date -> model -> tokens
-  let sessions = 0;
-  let extra = null; // codex 'latest'
+  let sessions = 0, loading = 0;
+  let latest = null; // newest codex rate limits
   const seen = new Set();
   for (const file of files) {
+    const st = stats.get(file);
+    if (!st) continue;
     seen.add(file);
-    let st; try { st = fs.statSync(file); } catch (e) { continue; }
-    let hit = cache.get(file);
+    const hit = cache.get(file);
     if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
-      const parsed = parse(file);
-      if (!parsed) continue;
-      hit = { mtimeMs: st.mtimeMs, size: st.size, days: parsed.days, hasUsage: parsed.hasUsage, latest: parsed.latest };
-      cache.set(file, hit);
-    }
-    let fileHadUsage = false;
-    for (const date in hit.days) {
-      for (const model in hit.days[date]) {
-        fileHadUsage = true;
-        addUsage(merged, date, model, hit.days[date][model]);
+      const job = { kind, file, mtimeMs: st.mtimeMs, size: st.size };
+      if (failed.get(file) !== stamp(job)) {
+        if (hit && hit.offset && st.size >= hit.size) { job.days = hit.days; job.offset = hit.offset; }
+        if (!current || current.file !== file) queue.set(file, job);
+        if (!hit) loading++;
       }
     }
-    if (fileHadUsage) sessions++;
-    if (hit.latest && (!extra || hit.latest.at > extra.at)) extra = hit.latest;
+    if (!hit) continue;
+    let usedInPeriod = false;
+    for (const date in hit.days) {
+      if (inRange(date, start)) usedInPeriod = true;
+      for (const model in hit.days[date]) addUsage(merged, date, model, hit.days[date][model]);
+    }
+    if (usedInPeriod && !hit.helper && !(kind === 'claude' && isClaudeHelper(file))) sessions++;
+    if (hit.latest && (!latest || hit.latest.at > latest.at)) latest = hit.latest;
   }
-  for (const key of [...cache.keys()]) if (!seen.has(key)) cache.delete(key);
-  saveCaches();
-  return { days: merged, sessions, files: files.length, latest: extra };
+  for (const key of [...cache.keys()]) if (!seen.has(key)) { cache.delete(key); cacheDirty = true; }
+  readNext();
+  if (cacheDirty) { cacheDirty = false; saveCaches(); }
+  return { days: merged, sessions, files: files.length, latest, loading };
 }
-
 // ── Cache persistence ──────────────────────────────────────────────────────────
 // The first scan of a large ~/.claude history is slow (reads every session log);
 // the per-file cache makes later polls cheap, and persisting it to a tmp sidecar
 // keeps an Bedrock Panel restart from re-paying the cold scan. All best-effort.
 const CACHE_FILE = path.join(os.tmpdir(), 'oq-ai-usage-cache.json');
 function saveCaches() {
-  // Cheap (~155 KB write); called once per scan. Persist both maps every time so a
+  // Cheap; called only when something new was read. Persist both maps every time so a
   // claude scan can't shadow the codex map (and vice-versa) via a shared throttle.
   try {
     fs.writeFileSync(CACHE_FILE, JSON.stringify({
       claude: Object.fromEntries(claudeCache),
-      codex: Object.fromEntries(codexCache),
+      codexV2: Object.fromEntries(codexCache),
     }));
   } catch (e) {}
 }
-try {
+if (!IN_WORKER) try {
   const raw = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
   for (const [k, v] of Object.entries(raw.claude || {})) claudeCache.set(k, v);
-  for (const [k, v] of Object.entries(raw.codex || {})) codexCache.set(k, v);
+  for (const [k, v] of Object.entries(raw.codexV2 || {})) codexCache.set(k, v);
 } catch (e) {}
 
 // ── Period slicing / rollups ─────────────────────────────────────────────────
@@ -611,6 +710,11 @@ async function codexLiveLimits(options) {
   } catch (e) { return null; }
   if (res.status < 200 || res.status >= 300) return null;   // 401 etc → fall back to local snapshot
   let j; try { j = await res.json(); } catch (e) { return null; }
+  const data = parseCodexLive(j, Date.now() / 1000);
+  if (data) codexUsageCache = { at: now, data };
+  return data;
+}
+function parseCodexLive(j, nowSec) {
   const rl = j.rate_limit || {};
   const windows = [rl.primary_window, rl.secondary_window]
     .filter(w => w && typeof w.used_percent === 'number' && typeof w.limit_window_seconds === 'number')
@@ -618,14 +722,15 @@ async function codexLiveLimits(options) {
   if (!windows.length) return null;
   const sorted = [...windows].sort((a, b) => a.window - b.window);
   const short = sorted[0], weekly = sorted[sorted.length - 1];
-  const data = {
+  // Until a limit is used, its reset time stays a full window away and keeps moving.
+  const unused = w => w.pct === 0 && w.resetsAt - nowSec > w.window * 60 - 120;
+  return {
     live: true, plan: j.plan_type || null, email: j.email || null, accountId: j.account_id || null,
     weeklyPct: weekly.pct, weeklyResetsAt: weekly.resetsAt, weeklyWindow: weekly.window,
     shortPct: short.pct, shortResetsAt: short.resetsAt, shortWindow: short.window,
+    weeklyUnused: unused(weekly), shortUnused: unused(short),
     hasShort: sorted.length > 1 && short.window !== weekly.window,
   };
-  codexUsageCache = { at: now, data };
-  return data;
 }
 
 // ── Antigravity limits (account-global) via Google's own command-line tool ─────
@@ -729,23 +834,23 @@ async function handle(action, context) {
   try {
     if (action === 'claude') {
       const dir = homeSub('.claude', options.claudePath);
-      const s = scan([path.join(dir, 'projects')], claudeCache, parseClaudeFile);
+      const s = await scan('claude', [path.join(dir, 'projects')], periodStart(period));
       const summary = claudeSummary(s.days, period);
       let extra = {};
       if (String(options.claudeLimits) !== 'false') {
         try { extra = await claudeLimits(options, context && context.host); } catch (e) { extra = { limitError: String(e && e.message || e) }; }
       }
-      return { ok: true, period, sessions: s.sessions, files: s.files, ...summary, ...extra, dir: fs.existsSync(dir) };
+      return { ok: true, period, sessions: s.sessions, files: s.files, loading: s.loading, ...summary, ...extra, dir: fs.existsSync(dir) };
     }
     if (action === 'codex') {
       const dir = homeSub('.codex', options.codexPath);
-      const s = scan([path.join(dir, 'sessions'), path.join(dir, 'archived_sessions')], codexCache, parseCodexFile);
+      const s = await scan('codex', [path.join(dir, 'sessions'), path.join(dir, 'archived_sessions')], periodStart(period));
       const summary = codexSummary(s.days, period);
       let limit = classifyLimit(s.latest);
       if (String(options.codexLimits) !== 'false') {
         try { const live = await codexLiveLimits(options); if (live) limit = Object.assign({}, live, { model: limit && limit.model }); } catch (e) {}
       }
-      return { ok: true, period, sessions: s.sessions, files: s.files, limit, ...summary, dir: fs.existsSync(dir) };
+      return { ok: true, period, sessions: s.sessions, files: s.files, loading: s.loading, limit, ...summary, dir: fs.existsSync(dir) };
     }
     if (action === 'copilot') return await copilotUsage(options);
     if (action === 'antigravity') return await antigravityUsage(options);
@@ -757,5 +862,5 @@ async function handle(action, context) {
 
 module.exports = {
   handle,
-  _test: { copilotUsage, githubGet, normalizeCopilotUsage, GITHUB_API_VERSION, createAntigravity, findAgy, parseAntigravity },
+  _test: { copilotUsage, githubGet, normalizeCopilotUsage, GITHUB_API_VERSION, createAntigravity, findAgy, parseAntigravity, parseCodexLive, readClaudeLog },
 };

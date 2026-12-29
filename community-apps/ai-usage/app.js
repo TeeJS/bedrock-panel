@@ -1,6 +1,6 @@
 'use strict';
 
-const RUNNING_VERSION = '1.2.0';
+const RUNNING_VERSION = '1.2.1';
 const params = new URLSearchParams(location.search);
 const refreshSeconds = Math.max(15, Math.min(300, parseInt(params.get('refreshSeconds'), 10) || 30));
 const PERIODS = ['today', '7d', '30d', 'all'];
@@ -9,8 +9,10 @@ const ACCENT = { claude: '#e08a5c', codex: '#19c39a', copilot: '#a179f2', antigr
 
 let period = PERIODS.includes(params.get('period')) ? params.get('period') : '7d';
 let refreshRequestId = 0;
-let latest = null;        // newest Claude, ChatGPT and Copilot answers
-let antigravity = null;   // newest Antigravity answer; it arrives separately because the tool takes seconds
+const SERVICES = ['claude', 'codex', 'copilot', 'antigravity'];
+const latest = {};        // newest answer from each service; each card shows as soon as its own arrives
+let refreshing = false;
+let soonTimer = null;
 
 const $ = s => document.querySelector(s);
 const grid = $('#grid');
@@ -84,8 +86,8 @@ function claudeCard(d) {
       + '<div class="gauges">' + windowRing('5-hour', ac.limit.fiveHourPct, ac.limit.fiveHourResetsAt)
       + windowRing('Weekly', ac.limit.weeklyPct, ac.limit.weeklyResetsAt) + '</div></div>').join('') + '</div>';
     return card(ACCENT.claude, head('Claude', 'Code &middot; Cowork', '') + g
-      + '<div class="foot">This PC, ' + PERIOD_LABEL[period] + ': ' + intc(d.msgs) + ' messages &middot; '
-      + num(d.inp + d.out + d.cacheRead + d.cacheWrite) + ' tokens &middot; ' + intc(d.sessions) + ' sessions</div>');
+      + '<div class="foot">' + (d.loading ? 'This PC' + olderLogs(d) : 'This PC, ' + PERIOD_LABEL[period] + ': ' + intc(d.msgs) + ' messages &middot; '
+      + num(d.inp + d.out + d.cacheRead + d.cacheWrite) + ' tokens &middot; ' + intc(d.sessions) + ' sessions') + '</div>');
   }
   if (d.limit) {
     const g = '<div class="gauges">'
@@ -106,7 +108,7 @@ function claudeCard(d) {
 }
 
 function codexCard(d) {
-  if (!d.ok) return card(ACCENT.codex, head('ChatGPT', 'Codex CLI', '') + errState(d.error));
+  if (!d.ok) return card(ACCENT.codex, head('ChatGPT', 'Chat &middot; Codex', '') + errState(d.error));
   const lim = d.limit;
   const chip = lim && lim.model ? esc(lim.model) : '';
   // The rate-limit % is account-global but read from this machine's newest local
@@ -114,19 +116,22 @@ function codexCard(d) {
   // Show the signed-in account when live, and clearly mark any non-live reading as a
   // snapshot — so a machine whose live call is failing can't masquerade as fresh, and
   // a different signed-in account is obvious.
-  let sub = 'Codex CLI';
-  if (lim && lim.live) sub = 'Codex CLI &middot; ' + esc(lim.email || 'live');
-  else if (lim && lim.at) sub = 'Codex CLI &middot; snapshot, ' + ago(Date.now() - lim.at);
+  // The limits cover all of ChatGPT; the counts below them are only Codex on this PC.
+  let sub = 'Chat &middot; Codex';
+  if (lim && lim.live) sub += ' &middot; ' + esc(lim.email || 'live');
+  else if (lim && lim.at) sub += ' &middot; snapshot, ' + ago(Date.now() - lim.at);
   let gauges;
   if (lim && (typeof lim.weeklyPct === 'number' || typeof lim.shortPct === 'number')) {
+    const limitRing = (label, pct, at, unused) => ring(label, pct, unused ? null : at, { resetText: unused ? 'not in use' : '' });
     const parts = [];
-    if (lim.hasShort && typeof lim.shortPct === 'number') parts.push(ring('5-hour', lim.shortPct, lim.shortResetsAt));
-    if (typeof lim.weeklyPct === 'number') parts.push(ring('Weekly', lim.weeklyPct, lim.weeklyResetsAt));
+    if (lim.hasShort && typeof lim.shortPct === 'number') parts.push(limitRing('5-hour', lim.shortPct, lim.shortResetsAt, lim.shortUnused));
+    if (typeof lim.weeklyPct === 'number') parts.push(limitRing('Weekly', lim.weeklyPct, lim.weeklyResetsAt, lim.weeklyUnused));
     gauges = '<div class="gauges">' + parts.join('') + '</div>';
   } else {
     gauges = '<div class="hero"><div class="hnum">' + intc(d.msgs) + '</div><div class="hlbl">Messages &middot; ' + PERIOD_LABEL[period] + '</div></div>';
   }
-  return card(ACCENT.codex, head('ChatGPT', sub, chip) + gauges + statRow(d.msgs, d.tokens, d.sessions));
+  return card(ACCENT.codex, head('ChatGPT', sub, chip) + gauges + statRow(d.msgs, d.tokens, d.sessions)
+    + '<div class="foot">Codex on this PC' + olderLogs(d) + '</div>');
 }
 
 function copilotCard(d) {
@@ -173,6 +178,7 @@ function antigravityCard(d) {
   return card(ACCENT.antigravity, head('Antigravity', 'Google', d.stale ? 'last update ' + ago(Date.now() - d.updatedAt * 1000) : '', 'warn') + g);
 }
 
+function olderLogs(d) { return d.loading ? ' &middot; reading logs, ' + intc(d.loading) + ' left' : ''; }
 function statRow(msgs, tokens, sessions) {
   return '<div class="subrow">'
     + bigstat(intc(msgs), 'Messages &middot; ' + PERIOD_LABEL[period])
@@ -194,32 +200,33 @@ function stampUpdated() {
 }
 async function refreshAll() {
   const requestId = ++refreshRequestId;
+  refreshing = true;
   const dot = $('#updated').querySelector('.dot'); if (dot) dot.className = 'dot busy';
-  apiCall('antigravity').catch(e => ({ ok: false, configured: true, error: String(e.message || e) })).then(a => {
+  await Promise.all(SERVICES.map(async name => {
+    const answer = await apiCall(name, { period }).catch(e => ({ ok: false, configured: !!(latest[name] && latest[name].configured), error: String(e.message || e) }));
     if (requestId !== refreshRequestId) return;
-    antigravity = a;
-    if (latest) render();
-  });
-  const [c, x, p] = await Promise.all([
-    apiCall('claude', { period }).catch(e => ({ ok: false, error: String(e.message || e) })),
-    apiCall('codex', { period }).catch(e => ({ ok: false, error: String(e.message || e) })),
-    apiCall('copilot').catch(e => ({ ok: false, error: String(e.message || e) })),
-  ]);
+    latest[name] = answer;
+    render();
+  }));
   if (requestId !== refreshRequestId) return;
-  latest = { c, x, p };
-  render();
+  refreshing = false;
   stampUpdated();
+  // While older logs are still being read, show the totals growing.
+  clearTimeout(soonTimer);
+  if (SERVICES.some(name => latest[name].loading)) soonTimer = setTimeout(timedRefresh, 3000);
 }
+// A slow answer must not be thrown away by the next timed refresh, or it would never be shown.
+function timedRefresh() { if (!refreshing) refreshAll(); }
 function render() {
-  const { c, x, p } = latest;
-  const a = antigravity;
+  const { claude: c, codex: x, copilot: p, antigravity: a } = latest;
   const cards = [];
   // Show a service only when it has real data (or errored) — never an empty/placeholder panel.
-  if (c.ok ? (c.files > 0 || c.limit || c.accounts) : true) cards.push(claudeCard(c));
-  if (x.ok ? (x.files > 0 || x.limit) : true) cards.push(codexCard(x));
-  if (p.configured) cards.push(copilotCard(p));       // hidden entirely when GitHub isn't set up
+  if (c && (c.ok ? (c.files > 0 || c.limit || c.accounts) : true)) cards.push(claudeCard(c));
+  if (x && (x.ok ? (x.files > 0 || x.limit) : true)) cards.push(codexCard(x));
+  if (p && p.configured) cards.push(copilotCard(p));       // hidden entirely when GitHub isn't set up
   if (a && a.configured) cards.push(antigravityCard(a));   // hidden when agy isn't installed or both switches are off
   if (!cards.length) {
+    if (!SERVICES.every(name => latest[name])) return;      // still waiting for the first card
     cards.push(card('#7f8c8b', '<div class="state"><h3>No AI usage found</h3><p>No Claude&nbsp;Code or Codex logs on this machine yet, and Copilot and Antigravity aren&rsquo;t connected.</p></div>'));
   }
   // Two sets of limits side by side need a wider card.
@@ -259,6 +266,6 @@ setInterval(async () => {
 }, 30000);
 
 document.querySelectorAll('#periods button').forEach(b => b.classList.toggle('sel', b.dataset.p === period));
-grid.innerHTML = card('#7f8c8b', '<div class="state"><div class="scan"></div><p>Scanning session logs&hellip;</p></div>');
+grid.innerHTML = card('#7f8c8b', '<div class="state"><div class="scan"></div><p>Loading&hellip;</p></div>');
 refreshAll();
-setInterval(refreshAll, refreshSeconds * 1000);
+setInterval(timedRefresh, refreshSeconds * 1000);
