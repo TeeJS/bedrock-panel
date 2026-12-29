@@ -1,27 +1,32 @@
 # AI Usage
 
-A single-glance usage monitor for the panel, covering three AI tools side by side:
+A single-glance usage monitor for the panel, covering four AI tools side by side:
 
 | Panel | Source | What it shows | Setup |
 | --- | --- | --- | --- |
 | **Claude** (Code / Cowork) | Local Claude Code logs at `~/.claude/projects` | Estimated API-rate value, messages, sessions, tokens (in/out/cache), per-model split, 14-day spend | none |
 | **ChatGPT** (Codex CLI) | Local Codex CLI logs at `~/.codex` | Weekly + 5-hour rate-limit gauges (read straight from the logs), messages, tokens, 14-day activity | none |
 | **Copilot** | GitHub billing API | GitHub AI Credits consumed this month, remaining personal-plan allowance, and billed overage | GitHub username + token |
+| **Antigravity** (Google) | Google's `agy` command-line tool | 5-hour + weekly limit gauges for Gemini models, and for Claude and GPT models | `agy` installed and signed in |
 
 The period control (Today / 7 days / 30 days / All) rescopes the Claude and ChatGPT numbers.
-The Codex and Copilot gauges use their own fixed windows (this week / this calendar month).
+The Codex, Copilot and Antigravity gauges use their own fixed windows.
 
 ## How it works
 
 This is a **served drop-in with a host-side `server.js`**, so installing it shows the standard
-"contains executable code" prompt. That code reads local session logs and calls GitHub's billing
-API. It returns only aggregated numbers to the page; **raw log contents and your GitHub token never
+"contains executable code" prompt. That code reads local session logs, calls GitHub's billing
+API and runs `agy`. It returns only aggregated numbers to the page; **raw log contents and your GitHub token never
 leave the host**. The first scan of a large history takes a few seconds, then a cached per-file
 index makes refreshes near-instant.
 
 The Copilot panel uses GitHub's current personal AI-credit billing endpoint. It falls back to the
 legacy premium-request and general usage endpoints for accounts that have not moved to AI credits.
 GitHub can report usage after a delay, so a new Copilot interaction may not appear immediately.
+
+The Antigravity panel runs `agy login --status` and `agy usage --json` at most every 5 minutes. If a
+check fails, it keeps the last reading and shows its age. The Gemini app's own limits are separate and
+aren't shown: Google offers no official way to read them.
 
 > The Claude and ChatGPT figures reflect **CLI usage on this machine** (Claude Code / Cowork and
 > the Codex CLI). They cannot see usage from web apps because those do not write local logs. The
@@ -35,6 +40,9 @@ GitHub can report usage after a delay, so a new Copilot interaction may not appe
 | **GitHub token** | Fine-grained PAT with **Plan** (read-only) user permission. Server-side only; never sent to the page. Create one at github.com/settings/personal-access-tokens. |
 | **Copilot monthly AI credits** | Optional gauge denominator for personally billed Pro (1,500), Pro+ (7,000), or Max (20,000). The safe default is unknown, which hides the gauge. |
 | **Claude / Codex data folder** | Advanced: override the default `~/.claude` / `~/.codex` locations. |
+| **Show Antigravity: Gemini models** | On by default. Shows the Gemini limits. |
+| **Show Antigravity: Claude and GPT models** | On by default. Shows Antigravity's separate limits for Claude and GPT models. With both switches off, the panel is hidden and `agy` is never run. |
+| **Antigravity tool (agy)** | Advanced: location of `agy`, if it isn't found automatically. |
 | **Refresh interval** | How often the panels re-scan and re-poll (15 seconds to 2 minutes). |
 
 User-level GitHub billing only contains Copilot usage billed directly to a personal account. If an
@@ -50,6 +58,7 @@ Rotate to cycle the time period; single-press to refresh now.
 - Claude panel: [Claude Code](https://claude.com/claude-code) session logs on this machine.
 - ChatGPT panel: the [Codex CLI](https://github.com/openai/codex) used on this machine.
 - Copilot panel: a directly billed personal Copilot plan and a GitHub token with Plan read access.
+- Antigravity panel: the [Antigravity CLI](https://antigravity.google/docs/cli/install), signed in with a Google account. It is hidden if the tool isn't installed.
 
 ## Multiple Claude accounts via Home Assistant
 

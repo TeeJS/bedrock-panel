@@ -85,14 +85,15 @@ button:focus:not(:focus-visible) { outline: none; }
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
+  container: panel / inline-size;
 }
 
 /* Panel header */
 .phead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; height: 42px; }
 .pname { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-.pname b { font-size: 32px; font-weight: 800; letter-spacing: 0.2px; }
-.pname span { font-size: 17px; color: var(--faint); white-space: nowrap; }
-.pchip { font-size: 16px; font-weight: 600; color: var(--muted); background: var(--surface-raised); border-radius: 999px; padding: 6px 14px; white-space: nowrap; max-width: 48%; overflow: hidden; text-overflow: ellipsis; }
+.pname b { flex: none; font-size: 32px; font-weight: 800; letter-spacing: 0.2px; }
+.pname span { font-size: 17px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pchip { flex: none; font-size: 16px; font-weight: 600; color: var(--muted); background: var(--surface-raised); border-radius: 999px; padding: 6px 14px; white-space: nowrap; max-width: 48%; overflow: hidden; text-overflow: ellipsis; }
 .pchip.good { color: var(--success); }
 .pchip.warn { color: var(--warning); }
 .pchip.err  { color: var(--error); }
@@ -130,21 +131,41 @@ button:focus:not(:focus-visible) { outline: none; }
 .bigstat .l { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .foot { font-size: 14px; color: var(--faint); margin-top: 10px; text-align: center; }
 
+/* Four cards showing: keep whole numbers readable. */
+@container panel (max-width: 360px) {
+  .subrow { gap: 8px; }
+  .bigstat { padding: 10px; }
+  .bigstat .v { font-size: 24px; }
+  .bigstat .l { font-size: 12px; letter-spacing: 0; }
+}
+
 /* ── States (empty / setup / error) ──────────────────────── */
 .state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 12px; padding: 8px; }
 .state h3 { font-size: 26px; font-weight: 700; margin: 0; }
-.state p { font-size: 18px; color: var(--muted); margin: 0; line-height: 1.5; max-width: 94%; }
+.state p { font-size: 18px; color: var(--muted); margin: 0; line-height: 1.5; max-width: 94%; text-wrap: balance; }
 .state.err h3 { color: var(--error); }
 .state ol { text-align: left; font-size: 17px; color: var(--muted); line-height: 1.7; margin: 4px 0 0; padding-left: 24px; }
 .state ol b { color: var(--ink); }
 .scan { display: inline-block; width: 18px; height: 18px; border: 3px solid var(--track); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ── Claude accounts from Home Assistant, side by side ───── */
+/* ── Two sets of limits side by side (Claude accounts, Antigravity groups) ── */
 .accts { flex: 1; min-height: 0; display: flex; gap: 18px; margin-top: 8px; }
-.acct { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.acct { container-type: inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .acct + .acct { border-left: 1px solid var(--line); padding-left: 18px; }
 .aname { font-size: 20px; font-weight: 700; text-align: center; white-space: nowrap; }
 .aname .stale { color: var(--warning); font-weight: 600; font-size: 17px; }
+.aname .stale i { font-style: normal; }
 .acct .gauge { gap: 4px; }
 .accts + .foot { font-size: 17px; margin-top: 6px; }
+/* Four cards showing: too narrow for full-size rings. */
+@container (max-width: 280px) {
+  .acct .gauges { gap: 6px; }
+  .acct .ring.big { width: 104px; height: 104px; }
+  .acct .ring .hole { inset: 11px; }
+  .acct .ring.big .val { font-size: 36px; }
+  .acct .aname { font-size: 18px; }
+  .acct .aname .stale { display: block; }
+  .acct .aname .stale i { display: none; }
+  .acct .reset b { display: block; }
+}

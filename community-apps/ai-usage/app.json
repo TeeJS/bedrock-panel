@@ -1,8 +1,8 @@
 {
   "id": "ai-usage",
   "name": "AI Usage",
-  "version": "1.1.1",
-  "description": "At-a-glance usage monitor for Claude (Claude Code & Cowork), ChatGPT/Codex, and GitHub Copilot. Reads local Claude/Codex session logs and the GitHub billing API.",
+  "version": "1.2.0",
+  "description": "At-a-glance usage monitor for Claude (Claude Code & Cowork), ChatGPT/Codex, GitHub Copilot, and Google Antigravity (Gemini). Reads local Claude/Codex session logs, the GitHub billing API, and Antigravity's command-line tool.",
   "entry": "index.html",
   "served": true,
   "server": "server.js",
@@ -62,6 +62,30 @@
       "default": "",
       "serverOnly": true,
       "help": "Advanced — override the Codex CLI data dir. Blank = ~/.codex."
+    },
+    {
+      "key": "antigravityGemini",
+      "label": "Show Antigravity: Gemini models",
+      "type": "bool",
+      "default": true,
+      "serverOnly": true,
+      "help": "5-hour and weekly limits for Gemini models in Antigravity, read from Google's agy command-line tool every 5 min. Hidden if agy isn't installed. Turn off both Antigravity switches to stop running it."
+    },
+    {
+      "key": "antigravity3p",
+      "label": "Show Antigravity: Claude and GPT models",
+      "type": "bool",
+      "default": true,
+      "serverOnly": true,
+      "help": "Antigravity's separate 5-hour and weekly limits for Claude and GPT models. These are not your Claude or ChatGPT plan limits."
+    },
+    {
+      "key": "antigravityPath",
+      "label": "Antigravity tool (agy)",
+      "type": "file",
+      "default": "",
+      "serverOnly": true,
+      "help": "Advanced — location of the agy command-line tool. Blank = found automatically."
     },
     {
       "key": "refreshSeconds",
